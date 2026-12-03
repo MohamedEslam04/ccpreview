@@ -32,6 +32,7 @@ npx ccpreview
 
 ### Read what happened
 - Messages rendered as markdown: tables, code, lists. Pasted screenshots show inline.
+- Code blocks have a toolbar (copy, wrap long lines, flip direction) whose header stays pinned while you scroll a long block.
 - Tool calls grouped per turn, with the command or file in the summary and the full output one click away.
 - Diffs for `Edit`, `MultiEdit` and `Write`.
 - The plan (`ExitPlanMode`) and task list (`TodoWrite`) pinned at the top of the session, with progress.
@@ -58,10 +59,15 @@ Press `i` or the info button for a panel with:
 - **Billed tokens**: input, output, cache reads and cache writes over all requests.
 - **Git** (only with `npx ccpreview`, since a web page cannot run git; the hosted page leaves the row out): branch, unpushed commits, staged, modified and untracked files, and the last commit.
 - Model, duration, folder, tool counts and the files the session changed (click one to jump to its last edit).
+- The session and subagent IDs, with a copy button.
 
 ![The session info panel: context size, mode and effort, tokens and git status](https://raw.githubusercontent.com/MohamedEslam04/ccpreview/main/docs/screenshots/info.png)
 
 ### Images
+- **Gallery** (the image button in a session's header, or `G`): every image of the session and all its subagents in one panel, without opening each subagent. Pasted screenshots, browser screenshots, and the tool or subagent that took each one, newest first, updating live while subagents work.
+  - Filter by source: the main session or one subagent. Each subagent chip in the bar also shows how many images it took.
+  - The arrow on an image opens the message it came from, switching to the subagent if needed (Ctrl+click: in a new pane).
+  - Select images (the check button, or Ctrl+click), then compare two side by side or with a slider, or download them. One image downloads as is, several as one `.zip` whose file names carry the order, time and source.
 - A viewer with zoom (wheel, `+` `-`, double-click), drag to pan, fit and actual size, image properties, copy, and a thumbnail strip with a hover preview of every image in the session.
 
 ### Arabic and right-to-left
@@ -192,6 +198,7 @@ npx ccpreview usage uninstall   # put your original statusLine back
 | `Ctrl+Shift+V` | Paste as plain text (skips the table and markdown conversion) |
 | `Left`, `Right` | Next / previous image in the lightbox |
 | `i` | Show or hide the session info panel |
+| `g` | Show or hide the Gallery (every image of the session and its subagents) |
 | `+`, `-`, `0`, `1` | Zoom in, zoom out, fit, actual size in the image viewer |
 
 ## Browser support
@@ -216,6 +223,13 @@ npx ccpreview usage uninstall   # put your original statusLine back
 
 `web/app.js` is the UI and does not care which mode is active. The hosted page is the `web/` folder published to GitHub Pages.
 
+Caching, so reopening a session stays fast however big the transcript is:
+
+- **Replays.** A session's converted events are kept in memory (bounded, least recently used dropped first). A second pane, a reopened session or a reconnect replays from memory and reads only the bytes added since. A transcript that was rewritten starts over.
+- **Images.** The server keeps images in memory and remembers which transcript each came from, so one dropped from memory is read again from its transcript instead of failing. Image URLs are content-addressed and cached by the browser for good.
+- **Static files.** Sent gzipped with an ETag, so a reload revalidates instead of downloading them again.
+- **Gallery.** Each transcript's image scan continues from where it stopped, and an unchanged session costs only a directory listing.
+
 ## Development
 
 ```sh
@@ -238,7 +252,7 @@ ccpreview بيوريك Claude Code بيعمل إيه دلوقتي، في الم�
 - **الـ subagents:** شريط لكل سيشن فيه كل agent ومهمته وحالته، وتفتح الـ transcript بتاعه بضغطة. لو كتير بيعرض أول ستة و"+N كمان"، وتفتحه تشوفهم كلهم على كذا سطر وتفلتر بالحالة أو تدوّر بالاسم.
 - **الخلفية (background):** شريط بالكوماندات والـ watchers اللي Claude سابها شغالة (`run_in_background` و`Monitor`) وحالة كل واحدة. تدوس على واحدة تشوف الكوماند كامل، والملفات اللي بتكتبها وتقراها (تخمين من نص الكوماند)، وآخر 64KB من الـ output لايف. مع `npx ccpreview` بيتقرا لوحده، وفي الصفحة المستضافة بتختار الفولدر المؤقت (المسار بيظهر لك) مرة واحدة، قراءة بس والمتصفح بيفتكره.
 - **معلومات السيشن (زرار `i`):** الكونتكست دلوقتي ونسبته من الشباك وآخر ضغط، المود والإيفورت، التوكنز المتحاسبة، وحالة git (الفرع، الـ commits اللي لسه ما اترفعتش، الملفات المتعدّلة) مع `npx ccpreview`.
-- **الصور:** عارض فيه زوم وسحب وخصائص الصورة وشريط مصغّرات بمعاينة لما تقف عليها.
+- **الصور:** سيكشن الصور (زرار الصورة في هيدر السيشن أو `G`) بيجمع كل صور السيشن وكل الـ subagents بتوعها في مكان واحد، من غير ما تتنقل بين الـ subagents. بيبيّن مين خد كل صورة وبأنهي أداة، وبيتحدّث لايف. تقدر تفلتر بالمصدر، وكل subagent عليه عدد الصور اللي خدها. فيه سهم يوديك للرسالة اللي الصورة جاية منها. تقدر تختار صورتين وتقارنهم جنب بعض أو بسلايدر، أو تنزّل الصور كلها أو المختارة كـ `.zip`. وفيه كمان عارض فيه زوم وسحب وخصائص الصورة وشريط مصغّرات بمعاينة لما تقف عليها.
 - **عربي صح:** الواجهة عربي وإنجليزي، وكل سطر بياخد اتجاه اللغة الغالبة فيه، فاللي مكتوب إنجليزي بيتقري من الشمال واللي عربي من اليمين. فاتح وغامق.
 - **سؤال مستنيك (اختياري):** لو ركّبت الـ hook بـ `npx ccpreview hook install` (و`uninstall` و`status`) بيظهر السؤال أو الخطة وهي لسه مستنياك، مش بعد ما تجاوب. بيضيف سطوره بس في `~/.claude/settings.json` ومبيلمسش حاجة تانية، والتركيب بيتم مرة واحدة بـ `npx`. في الصفحة المستضافة بتختار فولدر `~/.ccpreview` مرة واحدة (قراءة بس) من زرار الاستهلاك تحت الشريط الجانبي، وبعدها بتشوف السؤال المستنيك.
 - **حدود الاستخدام (اختياري):** `npx ccpreview usage install` (و`uninstall` و`status`) بيسجّل نسبة الـ 5 ساعات والأسبوع ومواعيد التصفير من الـ statusline بتاع Claude Code. بيغلّف أمر الـ statusLine بتاعك من غير ما شكله يتغيّر، ومبيلمسش حاجة تانية في `settings.json`. الرقم بيتحدّث مع كل مرة Claude Code بيرسم فيها الـ statusline، يعني على قد ما فيه سيشن شغّال. في الصفحة المستضافة بتفتح مقياس الاستهلاك وتختار `~/.ccpreview` مرة واحدة.
@@ -260,4 +274,4 @@ ccpreview is an independent project and is not affiliated with or endorsed by An
 
 ---
 
-Docs synced to commit a345988 ("feat(viewer): usage, waiting questions and background output on the hosted page", 2026-11-02).
+Docs synced to commit a7fd4bc ("feat(viewer): Gallery of every image in a session and its subagents", 2026-12-03).
