@@ -919,10 +919,12 @@ details.thinking .th-body { padding: 4px 12px; border-inline-start: 2px solid va
 .chip.gal-f.on b { color: var(--accent); }
 .gal-hint { flex: none; padding: 0 12px 8px; font-size: 12px; color: var(--muted); }
 .linkish { border: 0; padding: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; }
-.gal-grid { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; padding: 2px 10px 12px; align-content: start; }
-.gal-it { position: relative; margin: 0; display: flex; flex-direction: column; border-radius: var(--r); border: 1px solid var(--line); background: var(--raised); overflow: hidden; transition: border-color .15s, box-shadow .15s; }
+/* rows sized to their cards: with `auto` rows the cards (overflow: hidden, so min-height 0) shared the panel's height and collapsed to lines once there were many */
+.gal-grid { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); grid-auto-rows: max-content; gap: 8px; padding: 2px 10px 12px; align-content: start; }
+/* off-screen cards skip layout and paint: a session can hold hundreds of images */
+.gal-it { content-visibility: auto; contain-intrinsic-block-size: auto 160px; position: relative; margin: 0; display: flex; flex-direction: column; border-radius: var(--r); border: 1px solid var(--line); background: var(--raised); overflow: hidden; transition: border-color .15s, box-shadow .15s; }
 .gal-it:hover { border-color: color-mix(in oklch, var(--accent) 45%, var(--line)); }
-.gal-shot { display: block; aspect-ratio: 4 / 3; background: var(--bg); cursor: zoom-in; }
+.gal-shot { flex: none; display: block; aspect-ratio: 4 / 3; background: var(--bg); cursor: zoom-in; }
 .gal-shot img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .gal-grid.picking .gal-shot { cursor: pointer; }
 .gal-it figcaption { display: flex; align-items: center; gap: 4px; padding: 4px 4px 4px 8px; border-top: 1px solid var(--line-soft); font-size: 11px; min-width: 0; }
