@@ -745,3 +745,56 @@ test('listSessions: a subagent carries how many background commands it left runn
   const [p] = await core.listSessions(ad, new Map());
   assert.deepStrictEqual(p.sessions[0].agents.map((a) => a.bgRunning), [2, 0]);
 });
+
+// ---------- gallery: every image of a session ----------
+const img = (data) => ({ type: 'image', source: { type: 'base64', media_type: 'image/png', data } });
+const store = (src) => 'u:' + src.data;
+
+test('scanImages: a pasted image, and a screenshot labelled with the tool that took it', () => {
+  const st = core.imageState();
+  core.scanImages(st, [
+    line({ type: 'user', timestamp: '2026-01-01T00:00:00Z', message: { content: [{ type: 'text', text: 'see' }, img('P1')] } }),
+    line({ type: 'assistant', timestamp: '2026-01-01T00:00:01Z', message: { content: [{ type: 'tool_use', id: 'tu1', name: 'mcp__browser__screenshot', input: { url: 'http://x' } }] } }),
+    line({ type: 'assistant', timestamp: '2026-01-01T00:00:01Z', message: { content: [{ type: 'text', text: 'plain line, skipped' }] } }),
+  ], '', store);
+  core.scanImages(st, [ // a later read continues where the first stopped: the pending tool call is remembered
+    line({ type: 'user', timestamp: '2026-01-01T00:00:02Z', message: { content: [{ type: 'tool_result', tool_use_id: 'tu1', content: [img('S1')] }] } }),
+  ], '', store);
+  assert.deepStrictEqual(st.items, [
+    { url: 'u:P1', agent: '', ts: '2026-01-01T00:00:00Z', kind: 'you', tool: '', sum: '' },
+    { url: 'u:S1', agent: '', ts: '2026-01-01T00:00:02Z', kind: 'tool', tool: 'mcp__browser__screenshot', sum: 'http://x' },
+  ]);
+  assert.strictEqual(st.tools.size, 0, 'an answered tool call is forgotten');
+});
+
+test('scanImages: a subagent prompt image is its task; repeats show once', () => {
+  const st = core.imageState();
+  const l = line({ type: 'user', isSidechain: true, timestamp: 't', message: { content: [img('A')] } });
+  core.scanImages(st, [l, l], 'ag1', store);
+  assert.deepStrictEqual(st.items.map((x) => [x.url, x.agent, x.kind]), [['u:A', 'ag1', 'task']]);
+});
+
+test('mergeImages: oldest first across files; a picture in two transcripts stays in both', () => {
+  const a = [{ url: '1', ts: '2026-01-01T00:00:05Z' }, { url: '2', ts: '2026-01-01T00:00:01Z' }];
+  const b = [{ url: '3', ts: '2026-01-01T00:00:03Z' }, { url: '1', ts: '2026-01-01T00:00:09Z' }];
+  assert.deepStrictEqual(core.mergeImages([a, b]).map((x) => x.url), ['2', '3', '1', '1']);
+});
+
+test('zipStore: a valid stored archive (checked by unzip when available)', () => {
+  assert.strictEqual(core.crc32(new TextEncoder().encode('123456789')), 0xcbf43926);
+  const files = [{ name: '001_you.png', data: new Uint8Array([1, 2, 3]) }, { name: 'صورة.txt', data: new TextEncoder().encode('hello') }];
+  const zip = core.zipStore(files, new Date(2026, 0, 2, 3, 4, 6));
+  const dv = new DataView(zip.buffer);
+  assert.strictEqual(dv.getUint32(0, true), 0x04034b50);
+  assert.strictEqual(dv.getUint32(zip.length - 22, true), 0x06054b50);
+  assert.strictEqual(dv.getUint16(zip.length - 22 + 10, true), 2);
+  const { execFileSync } = require('child_process');
+  const f = require('path').join(require('os').tmpdir(), `ccpreview-zip-${process.pid}.zip`);
+  require('fs').writeFileSync(f, zip);
+  try {
+    let out;
+    try { out = execFileSync('python3', ['-I', '-c', 'import sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); assert z.testzip() is None; print("|".join(n+":"+z.read(n).hex() for n in z.namelist()))', f]).toString().trim(); }
+    catch (e) { if (e.code === 'ENOENT') return; throw e; }
+    assert.strictEqual(out, '001_you.png:010203|صورة.txt:' + Buffer.from('hello').toString('hex'));
+  } finally { require('fs').rmSync(f, { force: true }); }
+});
