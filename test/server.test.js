@@ -11,12 +11,12 @@ const { createServer } = require('../lib/server.js');
 let app, port, tmp;
 
 // http.request instead of fetch: fetch refuses to send a custom Host header and normalizes paths.
-function request(method, reqPath, { headers = {}, body } = {}) {
+function request(method, reqPath, { headers = {}, body, at = port } = {}) {
   return new Promise((resolve, reject) => {
-    const req = http.request({ host: '127.0.0.1', port, method, path: reqPath, headers: { Host: `127.0.0.1:${port}`, ...headers } }, (res) => {
+    const req = http.request({ host: '127.0.0.1', port: at, method, path: reqPath, headers: { Host: `127.0.0.1:${at}`, ...headers } }, (res) => {
       const parts = [];
       res.on('data', (c) => parts.push(c));
-      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, text: Buffer.concat(parts).toString('utf8') }));
+      res.on('end', () => { const buf = Buffer.concat(parts); resolve({ status: res.statusCode, headers: res.headers, text: buf.toString('utf8'), buf }); });
     });
     req.on('error', reject);
     if (body) req.write(body);
@@ -515,4 +515,213 @@ test('/api/task only reads regular files named for a session and task', async ()
   assert.strictEqual((await request('GET', '/api/task?id=..&task=bgone')).status, 400);
   assert.strictEqual((await request('GET', '/api/task?id=abc-123&task=..%2F..%2Fx')).status, 400);
   assert.deepStrictEqual(JSON.parse((await request('GET', '/api/task?id=abc-123&task=bglink')).text), { found: false }, 'a symlink is not followed');
+});
+
+// ---------- replay cache: a second subscriber replays from memory ----------
+const zlib = require('zlib');
+// one /api/stream until `until` shows up (default 'ready'); the events of every data block, flat
+function streamOnce(query, { at = port, until = 'event: ready' } = {}) {
+  return new Promise((resolve, reject) => {
+    const req = http.get({ host: '127.0.0.1', port: at, path: '/api/stream?' + query, headers: { Host: `127.0.0.1:${at}` } }, (res) => {
+      let buf = '';
+      res.on('data', (c) => {
+        buf += c;
+        if (buf.includes(until)) {
+          req.destroy();
+          const events = buf.split('\n\n').filter((b) => b.startsWith('data: ')).flatMap((b) => JSON.parse(b.slice(6)));
+          resolve({ events, raw: buf });
+        }
+      });
+    });
+    req.on('error', (e) => (e.code === 'ECONNRESET' ? null : reject(e)));
+  });
+}
+const jl = (...objs) => objs.map((o) => JSON.stringify(o)).join('\n') + '\n';
+const userLine = (text) => ({ type: 'user', timestamp: '2026-01-01T00:00:00Z', message: { role: 'user', content: text } });
+const textOnly = (events) => events.filter((e) => e.k === 'user' || e.k === 'text').map((e) => e.text);
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+test('replay cache: a second stream gets identical events and sees lines appended since', async () => {
+  const f = path.join(tmp, 'projects', '-home-me-demo', 'rc-1.jsonl');
+  fs.writeFileSync(f, jl(userLine('first'), { type: 'assistant', timestamp: 't', message: { content: [{ type: 'text', text: 'reply' }] } }));
+  const a = await streamOnce('dir=-home-me-demo&id=rc-1');
+  const b = await streamOnce('dir=-home-me-demo&id=rc-1');
+  assert.deepStrictEqual(textOnly(a.events), ['first', 'reply']);
+  assert.deepStrictEqual(b.events, a.events);
+  fs.appendFileSync(f, jl(userLine('third')));
+  const c = await streamOnce('dir=-home-me-demo&id=rc-1');
+  assert.deepStrictEqual(textOnly(c.events), ['first', 'reply', 'third']);
+  const d = await streamOnce('dir=-home-me-demo&id=rc-1');
+  assert.deepStrictEqual(d.events, c.events);
+});
+
+test('replay cache: a file rewritten smaller, or replaced by one of the same size, starts over', async () => {
+  const f = path.join(tmp, 'projects', '-home-me-demo', 'rc-2.jsonl');
+  fs.writeFileSync(f, jl(userLine('aaaa one'), userLine('aaaa two'), userLine('aaaa three')));
+  await streamOnce('dir=-home-me-demo&id=rc-2');
+  assert.deepStrictEqual(textOnly((await streamOnce('dir=-home-me-demo&id=rc-2')).events), ['aaaa one', 'aaaa two', 'aaaa three']);
+  fs.writeFileSync(f, jl(userLine('short')));
+  assert.deepStrictEqual(textOnly((await streamOnce('dir=-home-me-demo&id=rc-2')).events), ['short']);
+  // same byte length, different content
+  fs.writeFileSync(f, jl(userLine('bbbbb')));
+  assert.strictEqual(fs.statSync(f).size, Buffer.byteLength(jl(userLine('short'))));
+  assert.deepStrictEqual(textOnly((await streamOnce('dir=-home-me-demo&id=rc-2')).events), ['bbbbb']);
+});
+
+test('replay cache: a live stream sees a rewrite as reset, and the next stream gets only the new content', async () => {
+  const f = path.join(tmp, 'projects', '-home-me-demo', 'rc-3.jsonl');
+  fs.writeFileSync(f, jl(userLine('old one'), userLine('old two')));
+  await streamOnce('dir=-home-me-demo&id=rc-3');
+  const live = streamOnce('dir=-home-me-demo&id=rc-3', { until: '"new"' });
+  await wait(150);
+  fs.writeFileSync(f, jl(userLine('new')));
+  const r = await live;
+  assert.match(r.raw, /event: reset/);
+  assert.deepStrictEqual(textOnly((await streamOnce('dir=-home-me-demo&id=rc-3')).events), ['new']);
+});
+
+test('replay cache: the pending question is emitted per subscriber, never replayed from the cache', async () => {
+  const f = path.join(tmp, 'projects', '-home-me-demo', 'rc-4.jsonl');
+  fs.writeFileSync(f, jl(userLine('hello')));
+  const pend = path.join(tmp, 'data', 'pending');
+  fs.mkdirSync(pend, { recursive: true });
+  const pf = path.join(pend, 'rc-4.json');
+  fs.writeFileSync(pf, JSON.stringify({ tool: 'AskUserQuestion', input: {}, at: Date.now() }));
+  try {
+    assert.ok((await streamOnce('dir=-home-me-demo&id=rc-4')).events.some((e) => e.k === 'pending' && e.p));
+  } finally {
+    fs.rmSync(pf, { force: true });
+  }
+  assert.ok(!(await streamOnce('dir=-home-me-demo&id=rc-4')).events.some((e) => e.k === 'pending' && e.p));
+});
+
+test('replay cache: a mux sub on a cached transcript gets the same events as the stream', async () => {
+  const s = await streamOnce('dir=-home-me-demo&id=rc-1');
+  const mux = openMux();
+  await mux.ready;
+  try {
+    assert.strictEqual((await mux.post('sub', { cid: mux.cid, sid: 'c1', dir: '-home-me-demo', id: 'rc-1' })).status, 200);
+    await mux.until(() => mux.msgs.some((m) => m.t === 'ready'));
+    const ev = mux.msgs.filter((m) => m.t === 'events').flatMap((m) => m.d);
+    assert.deepStrictEqual(ev, s.events);
+    assert.ok(mux.msgs.every((m) => m.s === 'c1'));
+  } finally {
+    mux.req.destroy();
+  }
+});
+
+// ---------- images outlive the in-memory cache ----------
+test('images: one evicted from the LRU is found again in its transcript on GET', async () => {
+  const proj = path.join(tmp, 'imgprojects');
+  const dir = path.join(proj, '-home-me-img');
+  fs.mkdirSync(dir, { recursive: true });
+  const b64 = (ch) => Buffer.alloc(900, ch).toString('base64');
+  const img = (data) => ({ type: 'image', source: { type: 'base64', media_type: 'image/png', data } });
+  const imgs = [b64(1), b64(2), b64(3)];
+  fs.writeFileSync(path.join(dir, 'im-1.jsonl'), jl(...imgs.map((d, i) => ({
+    type: 'user', timestamp: 't' + i, message: { role: 'user', content: [{ type: 'text', text: 'pic ' + i }, img(d)] },
+  }))));
+  const small = createServer({ projects: proj, dataDir: path.join(tmp, 'imgdata'), maxImgBytes: 1500 }); // room for one image
+  const p2 = await new Promise((resolve) => small.listen(0, resolve));
+  try {
+    const q = 'dir=-home-me-img&id=im-1';
+    const first = await streamOnce(q, { at: p2 });
+    const urls = first.events.map((e) => e.images && e.images[0]);
+    assert.ok(urls.every((u) => /^\/api\/img\/[0-9a-f]{20}$/.test(u)), JSON.stringify(urls));
+    const again = await streamOnce(q, { at: p2 }); // replayed from the cache: nothing stores the images again
+    assert.deepStrictEqual(again.events, first.events);
+    for (let i = 0; i < 3; i++) { // each fetch evicts the previous one, so every image but one needs the transcript
+      const r = await request('GET', urls[i], { at: p2 });
+      assert.strictEqual(r.status, 200, urls[i]);
+      assert.strictEqual(r.headers['content-type'], 'image/png');
+      assert.ok(r.buf.equals(Buffer.from(imgs[i], 'base64')), 'image ' + i);
+    }
+    const r0 = await request('GET', urls[0], { at: p2 });
+    assert.strictEqual(r0.status, 200);
+    assert.strictEqual((await request('GET', '/api/img/0123456789abcdef0123', { at: p2 })).status, 404);
+  } finally {
+    small.server.closeAllConnections();
+    small.server.close();
+  }
+});
+
+// ---------- HTTP caching ----------
+test('images: content-addressed, so cached for good and revalidated with the key as ETag', async () => {
+  const f = path.join(tmp, 'projects', '-home-me-demo', 'im-2.jsonl');
+  fs.writeFileSync(f, jl({ type: 'user', timestamp: 't', message: { role: 'user', content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAABBBB' } }] } }));
+  const url = (await streamOnce('dir=-home-me-demo&id=im-2')).events.find((e) => e.images).images[0];
+  const key = url.slice(9);
+  const r = await request('GET', url);
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(r.headers['cache-control'], 'private, max-age=31536000, immutable');
+  assert.strictEqual(r.headers.etag, `"${key}"`);
+  const n = await request('GET', url, { headers: { 'If-None-Match': `"${key}"` } });
+  assert.strictEqual(n.status, 304);
+  assert.strictEqual(n.text, '');
+  assert.strictEqual((await request('GET', url, { headers: { 'If-None-Match': '"other"' } })).status, 200);
+  assert.strictEqual((await request('GET', url, { headers: { Host: 'evil.example', 'If-None-Match': `"${key}"` } })).status, 403);
+});
+
+test('static: ETag from size and mtime, 304 on a match, gzip only when asked', async () => {
+  const file = fs.readFileSync(path.join(__dirname, '..', 'web', 'core.js'));
+  const plain = await request('GET', '/core.js');
+  assert.strictEqual(plain.status, 200);
+  assert.ok(plain.headers.etag);
+  assert.strictEqual(plain.headers['cache-control'], 'no-cache');
+  assert.strictEqual(plain.headers['x-content-type-options'], 'nosniff');
+  assert.strictEqual(plain.headers.vary, 'Accept-Encoding');
+  assert.strictEqual(plain.headers['content-encoding'], undefined);
+  assert.ok(plain.buf.equals(file));
+  const n = await request('GET', '/core.js', { headers: { 'If-None-Match': plain.headers.etag } });
+  assert.strictEqual(n.status, 304);
+  assert.strictEqual(n.text, '');
+  assert.strictEqual(n.headers.etag, plain.headers.etag);
+  assert.strictEqual((await request('GET', '/core.js', { headers: { 'If-None-Match': '"nope"' } })).status, 200);
+  const gz = await request('GET', '/core.js', { headers: { 'Accept-Encoding': 'br, gzip;q=0.8' } });
+  assert.strictEqual(gz.status, 200);
+  assert.strictEqual(gz.headers['content-encoding'], 'gzip');
+  assert.strictEqual(gz.headers.vary, 'Accept-Encoding');
+  assert.strictEqual(gz.headers.etag, plain.headers.etag);
+  assert.ok(gz.buf.length < file.length);
+  assert.ok(zlib.gunzipSync(gz.buf).equals(file));
+  assert.strictEqual((await request('GET', '/core.js', { headers: { 'Accept-Encoding': 'gzip;q=0' } })).headers['content-encoding'], undefined);
+  assert.strictEqual((await request('GET', '/core.js', { headers: { Host: 'evil.example', 'If-None-Match': plain.headers.etag } })).status, 403);
+});
+
+// ---------- the Gallery: every image of a session and its subagents ----------
+test('/api/images lists the session\'s and its subagents\' images, oldest first, and says when nothing changed', async () => {
+  const dir = path.join(tmp, 'projects', '-home-me-demo');
+  const img = (data) => ({ type: 'image', source: { type: 'base64', media_type: 'image/png', data } });
+  fs.writeFileSync(path.join(dir, 'gal-1.jsonl'), jl(
+    { type: 'user', timestamp: '2026-01-01T00:00:00Z', message: { role: 'user', content: [{ type: 'text', text: 'look' }, img('UEFTVEVE')] } },
+    { type: 'assistant', timestamp: '2026-01-01T00:00:05Z', message: { content: [{ type: 'tool_use', id: 'tu1', name: 'Agent', input: { description: 'check ui' } }] } },
+  ));
+  const sub = path.join(dir, 'gal-1', 'subagents');
+  fs.mkdirSync(sub, { recursive: true });
+  const agentFile = path.join(sub, 'agent-a1.jsonl');
+  fs.writeFileSync(agentFile, jl(
+    { type: 'assistant', isSidechain: true, timestamp: '2026-01-01T00:00:06Z', message: { content: [{ type: 'tool_use', id: 'tu2', name: 'mcp__chrome__screenshot', input: { url: 'http://x' } }] } },
+    { type: 'user', isSidechain: true, timestamp: '2026-01-01T00:00:07Z', message: { content: [{ type: 'tool_result', tool_use_id: 'tu2', content: [img('U0hPVDE=')] }] } },
+  ));
+  const r = await request('GET', '/api/images?dir=-home-me-demo&id=gal-1');
+  assert.strictEqual(r.status, 200);
+  const o = JSON.parse(r.text);
+  assert.deepStrictEqual(o.items.map((x) => [x.agent, x.kind, x.tool, x.sum]), [['', 'you', '', ''], ['a1', 'tool', 'mcp__chrome__screenshot', 'http://x']]);
+  for (const x of o.items) assert.strictEqual((await request('GET', x.url)).status, 200);
+  assert.deepStrictEqual(JSON.parse((await request('GET', `/api/images?dir=-home-me-demo&id=gal-1&since=${encodeURIComponent(o.sig)}`)).text), { same: true });
+  // a subagent takes another screenshot: the scan continues from where it stopped
+  fs.appendFileSync(agentFile, jl(
+    { type: 'assistant', isSidechain: true, timestamp: '2026-01-01T00:00:08Z', message: { content: [{ type: 'tool_use', id: 'tu3', name: 'mcp__chrome__screenshot', input: {} }] } },
+    { type: 'user', isSidechain: true, timestamp: '2026-01-01T00:00:09Z', message: { content: [{ type: 'tool_result', tool_use_id: 'tu3', content: [img('U0hPVDI=')] }] } },
+  ));
+  const o2 = JSON.parse((await request('GET', `/api/images?dir=-home-me-demo&id=gal-1&since=${encodeURIComponent(o.sig)}`)).text);
+  assert.strictEqual(o2.items.length, 3);
+  assert.notStrictEqual(o2.sig, o.sig);
+});
+
+test('/api/images validates the session like /api/stream', async () => {
+  assert.strictEqual((await request('GET', '/api/images?dir=..&id=gal-1')).status, 400);
+  assert.strictEqual((await request('GET', '/api/images?dir=-home-me-demo&id=../x')).status, 400);
+  assert.strictEqual((await request('GET', '/api/images?dir=-home-me-demo&id=nope')).status, 404);
+  assert.strictEqual((await request('GET', '/api/images?dir=-home-me-demo&id=gal-1', { headers: { Host: 'evil.example' } })).status, 403);
 });
