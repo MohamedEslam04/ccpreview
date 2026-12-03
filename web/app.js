@@ -31,6 +31,7 @@ const ICON = {
   chev: '<svg class="chev" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>',
   chevDown: '<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>',
   chevUp: '<svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg>',
+  image: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/></svg>',
   copy: '<svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>',
   wrap: '<svg viewBox="0 0 24 24"><path d="M3 6h18M3 12h13a3 3 0 0 1 0 6h-4m0 0 2-2m-2 2 2 2M3 18h4"/></svg>',
   flip: '<svg viewBox="0 0 24 24"><path d="M4 8h15m0 0-4-4m4 4-4 4M20 16H5m0 0 4-4m-4 4 4 4"/></svg>',
@@ -937,6 +938,7 @@ $('langBtn').onclick = () => {
   saveUi();
   applyI18n(document);
   lbClose(); // its text and the images' captions were built in the old language
+  fillCompare();
   document.querySelectorAll('.dd-native').forEach(syncSelect);
   renderLangBtn();
   applyTheme();
@@ -1663,6 +1665,7 @@ class Pane {
     this.el.innerHTML =
       '<header class="phead" draggable="true" data-i18n-title="pane.drag_tip"><span class="dot plive"></span>' +
       '<div class="vt"><div class="ptitle" dir="auto"></div><div class="pmeta"></div></div>' +
+      `<button class="icon-btn pgal-btn" data-a="gallery" data-i18n-title="gallery.tip">${ICON.image}<span class="pgal-n" hidden></span></button>` +
       `<button class="icon-btn" data-a="info" data-i18n-title="info.tip"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg></button>` +
       `<button class="icon-btn" data-a="search" data-i18n-title="pane.search_tip"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></button>` +
       `<button class="icon-btn" data-a="width" data-i18n-title="pane.width_tip"><svg viewBox="0 0 24 24"><path d="M3 12h18M7 8l-4 4 4 4M17 8l4 4-4 4"/></svg></button>` +
@@ -1685,6 +1688,7 @@ class Pane {
       `<button class="icon-btn" data-s="close" data-i18n-title="pane.search_close">${ICON.x}</button>` +
       '</div><div class="ps-list" hidden></div></div>' +
       '<div class="pmain"><div class="pscroll"><div class="ppin" hidden></div><div class="pbody page"></div><div class="pwait" hidden></div></div>' +
+      '<aside class="pgallery" hidden></aside>' +
       '<nav class="prail" data-i18n-aria-label="rail.aria"><div class="rail-nav">' +
       '<button class="icon-btn" data-nav="first" data-i18n-title="rail.first"><svg viewBox="0 0 24 24"><path d="M6 11l6-6 6 6M6 18l6-6 6 6"/></svg></button>' +
       '<button class="icon-btn" data-nav="prev" data-i18n-title="rail.prev"><svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button>' +
@@ -1711,6 +1715,9 @@ class Pane {
     this.q('.pbg').addEventListener('input', (e) => this.onStripInput('bg', e, () => this.renderBg(true)));
     this.q('.pbg-view').addEventListener('click', (e) => this.onBgView(e));
     if (ui.infoOpen) { this.q('.pinfo').hidden = false; this.q('[data-a="info"]').classList.add('on'); }
+    this.gal = { items: [], sig: '', f: 'all', pick: false, sel: new Set(), busy: false, sess: '' };
+    if (ui.galleryOpen) { this.q('.pgallery').hidden = false; this.q('[data-a="gallery"]').classList.add('on'); }
+    this.q('.pgallery').addEventListener('click', (e) => this.onGallery(e));
     this.q('.pjump').onclick = () => this.toBottom(true);
     this.rail = this.q('.prail');
     this.rail.classList.toggle('wide', !!ui.railWide);
@@ -1951,8 +1958,12 @@ class Pane {
     this.q('.pmeta').textContent = '';
     this.rail.hidden = false;
     this.reset();
+    // the Gallery belongs to the session: moving between it and its subagents keeps it
+    if (this.gal.sess !== `${k.dir}/${k.id}`) this.gal = { ...this.gal, items: [], sig: '', f: 'all', sel: new Set(), sess: `${k.dir}/${k.id}` };
+    this.renderGallery();
     this.renderHead();
     if (!SRC.ready || serverOff) return;
+    this.loadImages();
     this.es = SRC.open(this.key, {
       reset: () => this.reset(), // the whole file is replayed on every (re)connect
       events: (ev) => this.append(ev),
@@ -1970,6 +1981,7 @@ class Pane {
     this.stick = !restoreMid;
     this.restoring = false;
     this.renderRail();
+    if (this.galJump) { const u = this.galJump; this.galJump = null; this.jumpToImage(u); }
   }
 
   destroy() {
@@ -2032,8 +2044,10 @@ class Pane {
       const tip = [x.description, x.type, x.model, `${label}${st === 'live' ? '' : ' · ' + t('agents.last', { ago: ago(x.mtime) })}`].filter(Boolean).join(' · ');
       return `<button class="chip pa ${st}${a && a.id === x.id ? ' cur' : ''}" data-agent="${esc(x.id)}" title="${esc(tip)}">` +
         `<span class="pa-st">${icon}</span><span class="pa-t" dir="auto">${esc(x.description || 'subagent')}</span>` +
-        (x.type ? `<span class="pa-type">${esc(x.type)}</span>` : '') + '</button>';
+        (x.type ? `<span class="pa-type">${esc(x.type)}</span>` : '') +
+        (shots[x.id] ? `<span class="pa-img" title="${esc(tn('gallery.n_images', shots[x.id], { n: num(shots[x.id]) }))}">${ICON.image}${num(shots[x.id])}</span>` : '') + '</button>';
     };
+    const shots = this.galCounts();
     const group = (x) => (isRunning(x) ? 'run' : stateOf(x) === 'done' ? 'done' : 'other');
     const items = agents.slice().sort((x, y) => (group(x) === 'run' ? 0 : 1) - (group(y) === 'run' ? 0 : 1)).map((x) => ({
       g: group(x), hay: [x.description, x.type, x.model].join(' ').toLowerCase(), html: chip(x) }));
@@ -2052,6 +2066,7 @@ class Pane {
     else if (a === 'split') { const p = addPane(); setActive(p); afterPaneChange(); }
     else if (a === 'width') openWidthMenu(b);
     else if (a === 'info') this.toggleInfo();
+    else if (a === 'gallery') this.toggleGallery();
     else if (a === 'search') { if (this.q('.psearch').hidden) this.searchOpen(); else this.searchClose(); }
   }
 
@@ -2288,6 +2303,152 @@ class Pane {
     if (c) { copyText(c.dataset.copy).then((ok) => toast(t(ok ? 'info.copied' : 'copy.failed'))); return; }
     if (e.target.closest('[data-bgv="close"]')) { this.closeBg(); this.renderBg(true); }
     else if (e.target.closest('[data-bgv="connect"]')) this.connectTmp();
+  }
+
+  // ---------- Gallery: every image of the session and its subagents, in one place ----------
+  toggleGallery(force) {
+    const box = this.q('.pgallery');
+    const open = force != null ? force : box.hidden;
+    box.hidden = !open;
+    this.q('[data-a="gallery"]').classList.toggle('on', open);
+    ui.galleryOpen = open;
+    saveUi();
+    if (open) { this.renderGallery(); this.loadImages(); }
+  }
+  // asks the source for the session's images; `sig` makes an unchanged session cheap (see source.images)
+  loadImages() {
+    if (serverOff || !SRC.ready || !this.key || this.gal.busy) return;
+    const k = this.key, g = this.gal;
+    g.busy = true;
+    SRC.images({ dir: k.dir, id: k.id }, g.sig).then((r) => {
+      g.busy = false;
+      if (this.gal !== g || !r || r.same) return;
+      const before = this.galCountSig();
+      g.items = r.items || [];
+      g.sig = r.sig || '';
+      for (const u of [...g.sel]) if (!g.items.some((x) => galId(x) === u)) g.sel.delete(u);
+      this.renderGallery();
+      if (this.galCountSig() !== before) this.renderHead(); // the subagent chips show how many images each took
+    });
+  }
+  galCounts() {
+    const m = {};
+    for (const x of this.gal.items) if (x.agent) m[x.agent] = (m[x.agent] || 0) + 1;
+    return m;
+  }
+  galCountSig() { return JSON.stringify(this.galCounts()); }
+  agentName(id) {
+    const f = this.key && findSession(this.key.dir, this.key.id);
+    const a = f && (f.s.agents || []).find((x) => x.id === id);
+    return (a && a.description) || 'subagent';
+  }
+  // where an image came from, as one line: "Your message", "agent · tool: what it did"
+  galFrom(x) {
+    const who = x.agent ? this.agentName(x.agent) : '';
+    if (x.kind === 'you') return t('lightbox.from_you');
+    if (x.kind === 'task') return `${who} · ${t('lightbox.from_task')}`;
+    const tool = shortTool(x.tool) + (x.sum ? `: ${x.sum}` : '');
+    return who ? `${who} · ${tool}` : tool;
+  }
+  galShown() {
+    const f = this.gal.f;
+    const list = f === 'all' ? this.gal.items : this.gal.items.filter((x) => (f === 'main' ? !x.agent : x.agent === f));
+    return list.slice().reverse(); // newest first
+  }
+  renderGallery() {
+    const n = this.gal.items.length;
+    const badge = this.q('.pgal-n');
+    badge.hidden = !n;
+    badge.textContent = n > 99 ? '99+' : num(n);
+    const box = this.q('.pgallery');
+    if (box.hidden) return;
+    const g = this.gal;
+    const counts = this.galCounts();
+    const mainN = g.items.filter((x) => !x.agent).length;
+    if (g.f !== 'all' && g.f !== 'main' && !counts[g.f]) g.f = 'all';
+    const chip = (f, label, c) => `<button class="chip gal-f${g.f === f ? ' on' : ''}" data-gf="${esc(f)}" title="${esc(label)}"><span dir="auto">${esc(label)}</span><b>${num(c)}</b></button>`;
+    const filters = n ? chip('all', t('gallery.all'), n) + (mainN ? chip('main', t('gallery.main'), mainN) : '') +
+      Object.keys(counts).map((id) => chip(id, this.agentName(id), counts[id])).join('') : '';
+    const shown = this.galShown();
+    const selN = g.sel.size;
+    const tools =
+      `<button class="icon-btn${g.pick ? ' on' : ''}" data-g="pick" title="${esc(t('gallery.select'))}"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="m8 12 3 3 5-6"/></svg></button>` +
+      `<button class="icon-btn" data-g="compare" title="${esc(t('gallery.compare'))}"${selN === 2 ? '' : ' disabled'}><svg viewBox="0 0 24 24"><rect x="3" y="5" width="8" height="14" rx="1.5"/><rect x="13" y="5" width="8" height="14" rx="1.5"/></svg></button>` +
+      `<button class="icon-btn" data-g="zip" title="${esc(selN ? tn('gallery.download_sel', selN, { n: num(selN) }) : t('gallery.download_all'))}"${shown.length ? '' : ' disabled'}><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg></button>` +
+      `<button class="icon-btn" data-g="close" title="${esc(t('gallery.close'))}">${ICON.x}</button>`;
+    const hint = g.pick ? `<div class="gal-hint">${selN ? tn('gallery.n_selected', selN, { n: num(selN) }) + ` · <button class="linkish" data-g="clear">${t('gallery.clear')}</button>` : t('gallery.pick_hint')}</div>` : '';
+    const card = (x) => {
+      const from = this.galFrom(x);
+      const when = x.ts && Date.parse(x.ts) ? hhmm(x.ts) : '';
+      return `<figure class="gal-it${g.sel.has(galId(x)) ? ' sel' : ''}" data-gid="${esc(galId(x))}">` +
+        `<a class="gal-shot" href="${esc(x.url)}" data-img data-from="${esc(from)}" data-ts="${esc(x.ts || '')}"><img src="${esc(x.url)}" loading="lazy" alt=""></a>` +
+        `<span class="gal-check">${ICON.check}</span>` +
+        `<figcaption><span class="gal-src" dir="auto" title="${esc(from)}">${esc(from)}</span><span class="gal-time">${esc(when)}</span>` +
+        `<button class="gal-jump" data-jump="${esc(x.url)}" data-agent="${esc(x.agent)}" title="${esc(t('gallery.jump'))}"><svg viewBox="0 0 24 24"><path d="M5 12h14m-5-5 5 5-5 5"/></svg></button></figcaption></figure>`;
+    };
+    const keep = box.querySelector('.gal-grid');
+    const top = keep ? keep.scrollTop : 0;
+    box.innerHTML = `<div class="gal-head"><span class="gal-title">${ICON.image}${t('gallery.title')}</span><span class="gal-tools">${tools}</span></div>` +
+      (filters ? `<div class="gal-filters">${filters}</div>` : '') + hint +
+      (shown.length ? `<div class="gal-grid${g.pick ? ' picking' : ''}">${shown.map(card).join('')}</div>`
+        : `<div class="gal-empty">${ICON.image}<p>${t(SRC.ready && !serverOff ? 'gallery.empty' : 'gallery.offline')}</p></div>`);
+    const grid = box.querySelector('.gal-grid');
+    if (grid) grid.scrollTop = top;
+  }
+  onGallery(e) {
+    const g = this.gal;
+    const f = e.target.closest('[data-gf]');
+    if (f) { g.f = f.dataset.gf; this.renderGallery(); return; }
+    const jump = e.target.closest('[data-jump]');
+    if (jump) { this.galGo(jump.dataset.jump, jump.dataset.agent, e); return; }
+    const shot = e.target.closest('[data-img]');
+    if (shot) {
+      e.preventDefault();
+      const u = shot.closest('[data-gid]').dataset.gid;
+      if (g.pick || e.ctrlKey || e.metaKey) {
+        if (!g.pick) g.pick = true;
+        if (g.sel.has(u)) g.sel.delete(u); else g.sel.add(u);
+        this.renderGallery();
+        return;
+      }
+      const grid = this.q('.gal-grid');
+      lbShow(grid, [...grid.querySelectorAll('[data-img]')].indexOf(shot));
+      return;
+    }
+    const b = e.target.closest('[data-g]');
+    if (!b || b.disabled) return;
+    const a = b.dataset.g;
+    if (a === 'close') this.toggleGallery(false);
+    else if (a === 'pick') { g.pick = !g.pick; if (!g.pick) g.sel.clear(); this.renderGallery(); }
+    else if (a === 'clear') { g.sel.clear(); this.renderGallery(); }
+    else if (a === 'compare') {
+      const [x, y] = g.items.filter((it) => g.sel.has(galId(it)));
+      if (x && y) openCompare([x, y].map((it) => ({ url: it.url, from: this.galFrom(it), ts: it.ts })));
+    }
+    else if (a === 'zip') {
+      const list = (g.sel.size ? g.items.filter((it) => g.sel.has(galId(it))) : this.galShown().slice().reverse());
+      downloadImages(list.map((it) => ({ url: it.url, from: this.galFrom(it), ts: it.ts, agent: it.agent ? this.agentName(it.agent) : '' })), this.title);
+    }
+  }
+  // open the message an image came from: here if it's this transcript, otherwise switch to it first
+  galGo(url, agent, e) {
+    const here = (this.key.agent || '') === (agent || '');
+    if (here) { this.jumpToImage(url); return; }
+    const target = { dir: this.key.dir, id: this.key.id, agent: agent || '', title: agent ? this.agentName(agent) : '' };
+    if (e && (e.ctrlKey || e.metaKey)) {
+      const p = openIn(target, { newPane: true });
+      if (p && p.body.querySelector('.vskel')) p.galJump = url; else if (p) p.jumpToImage(url); // still loading, or already open
+      return;
+    }
+    this.galJump = url;
+    this.open(target);
+    afterPaneChange();
+  }
+  jumpToImage(url) {
+    const el = [...this.body.querySelectorAll('[data-img]')].find((a) => a.getAttribute('href') === url);
+    if (!el) { toast(t('gallery.not_found')); return; }
+    for (let d = el.closest('details'); d; d = d.parentElement && d.parentElement.closest('details')) d.open = true;
+    this.jumpTo(el);
   }
 
   // ---------- info panel: model, duration, tokens, folder, activity ----------
@@ -3215,15 +3376,16 @@ function closePane(p) {
 function openIn(target, opts = {}) {
   if (!opts.restoring) { // a session is open once: if it already is, in any tab or column, go there
     const there = allPanes().find((x) => sameKey(x, target));
-    if (there) { focusPane(there); return; }
+    if (there) { focusPane(there); return there; }
   }
-  if (opts.newTab && !opts.restoring) { addTab(target); return; }
+  if (opts.newTab && !opts.restoring) { addTab(target); return null; }
   let p = activePane;
   if (!p || (opts.newPane && p.key)) p = addPane();
   p.open(target, opts.restoring);
   activePane = p;
   layoutPanes();
   afterPaneChange();
+  return p;
 }
 function afterPaneChange() {
   persistPanes();
@@ -3246,6 +3408,114 @@ function persistPanes() {
   renderTabs();
   writeHash();
   saveUi();
+}
+
+// ---------- Gallery helpers: tool names, compare two images, download as .zip ----------
+// one Gallery entry: the same picture can come from two transcripts
+const galId = (x) => `${x.agent}|${x.url}`;
+// mcp__claude-in-chrome__computer -> "claude-in-chrome · computer"; built-in tools stay as they are
+function shortTool(name) {
+  const m = String(name || '').match(/^mcp__(.+?)__(.+)$/);
+  return m ? `${m[1].replace(/^plugin_[^_]+_/, '')} · ${m[2]}` : String(name || t('gallery.tool'));
+}
+
+// Two images side by side, or stacked with a slider that reveals one over the other (before / after).
+function openCompare(pair) {
+  let box = $('cmp');
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'cmp';
+    box.hidden = true;
+    box.innerHTML = '<div class="cmp-top"><div class="cmp-modes"><button data-cm="side"></button><button data-cm="slide"></button></div>' +
+      `<button class="lb-btn" data-cm="swap"><svg viewBox="0 0 24 24"><path d="M4 8h15m0 0-4-4m4 4-4 4M20 16H5m0 0 4-4m-4 4 4 4"/></svg></button>` +
+      `<button class="lb-btn" data-cm="close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>` +
+      '<div class="cmp-stage" dir="ltr"><figure class="cmp-a"><div class="cmp-img"><img alt="" draggable="false"></div><figcaption dir="auto"></figcaption></figure>' +
+      '<figure class="cmp-b"><div class="cmp-img"><img alt="" draggable="false"></div><figcaption dir="auto"></figcaption></figure><div class="cmp-handle"><span></span></div></div>';
+    document.body.append(box);
+    const stage = box.querySelector('.cmp-stage');
+    const cut = (ev) => {
+      const r = stage.getBoundingClientRect();
+      stage.style.setProperty('--cut', Math.min(100, Math.max(0, ((ev.clientX - r.left) / r.width) * 100)) + '%');
+    };
+    stage.addEventListener('pointerdown', (ev) => {
+      if (!box.classList.contains('slide') || ev.button !== 0) return;
+      stage.setPointerCapture(ev.pointerId);
+      cut(ev);
+      const up = () => { stage.removeEventListener('pointermove', cut); };
+      stage.addEventListener('pointermove', cut);
+      stage.addEventListener('pointerup', up, { once: true });
+      stage.addEventListener('pointercancel', up, { once: true });
+    });
+    box.addEventListener('click', (ev) => {
+      const b = ev.target.closest('[data-cm]');
+      if (!b) return;
+      const a = b.dataset.cm;
+      if (a === 'close') closeCompare();
+      else if (a === 'swap') { box._pair.reverse(); fillCompare(); }
+      else { ui.cmpMode = a; saveUi(); fillCompare(); }
+    });
+    document.addEventListener('keydown', (ev) => {
+      if (box.hidden || !$('lightbox').hidden) return;
+      if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); closeCompare(); }
+    }, true);
+  }
+  box._pair = pair.slice();
+  box.querySelector('.cmp-stage').style.setProperty('--cut', '50%');
+  box.hidden = false;
+  fillCompare();
+}
+function fillCompare() {
+  const box = $('cmp');
+  if (!box || !box._pair) return;
+  const mode = ui.cmpMode === 'slide' ? 'slide' : 'side';
+  box.classList.toggle('slide', mode === 'slide');
+  box.querySelector('[data-cm="side"]').textContent = t('gallery.cmp_side');
+  box.querySelector('[data-cm="slide"]').textContent = t('gallery.cmp_slide');
+  box.querySelector('[data-cm="swap"]').title = t('gallery.cmp_swap');
+  box.querySelector('[data-cm="close"]').title = t('lightbox.close');
+  box.querySelectorAll('[data-cm="side"],[data-cm="slide"]').forEach((b) => b.classList.toggle('on', b.dataset.cm === mode));
+  ['a', 'b'].forEach((k, i) => {
+    const it = box._pair[i], fig = box.querySelector('.cmp-' + k);
+    fig.querySelector('img').src = it.url;
+    const when = it.ts && Date.parse(it.ts) ? whenText(Date.parse(it.ts)) : '';
+    fig.querySelector('figcaption').textContent = [it.from, when].filter(Boolean).join(' · ');
+  });
+}
+function closeCompare() { const box = $('cmp'); if (box) box.hidden = true; }
+
+// Download images: one goes straight to disk, several go into one .zip named after the session.
+// File names carry order, time and source, so they sort the way they were taken.
+const slug = (s, n = 40) => String(s || '').normalize('NFKC').replace(/[\\/:*?"<>|·\u0000-\u001f]+/g, ' ').replace(/\s+/g, '-').replace(/^-+|-+$/g, '').slice(0, n);
+async function downloadImages(list, title) {
+  if (!list.length) return;
+  const save = (blob, name) => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 30e3);
+  };
+  const stamp = (ts) => { const d = Date.parse(ts); return d ? new Date(d - new Date(d).getTimezoneOffset() * 60e3).toISOString().slice(0, 19).replace('T', '_').replace(/:/g, '-') : 'no-time'; };
+  const extOf = (type) => ({ 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' }[type] || 'img');
+  toast(t('gallery.preparing', { n: num(list.length) }));
+  const files = [];
+  let failed = 0;
+  for (let i = 0; i < list.length; i++) {
+    const it = list[i];
+    try {
+      const r = await fetch(it.url);
+      if (!r.ok) throw new Error(r.status);
+      const blob = await r.blob();
+      const name = `${String(i + 1).padStart(3, '0')}_${stamp(it.ts)}_${slug(it.agent || it.from, 50) || 'image'}.${extOf(blob.type)}`;
+      if (list.length === 1) { save(blob, name); return; }
+      files.push({ name, data: new Uint8Array(await blob.arrayBuffer()) });
+    } catch (e) { failed++; }
+  }
+  if (!files.length) { toast(t('gallery.download_failed')); return; }
+  save(new Blob([CCPreviewCore.zipStore(files)], { type: 'application/zip' }), `ccpreview-${slug(title, 40) || 'session'}-images.zip`);
+  toast(failed ? t('gallery.downloaded_some', { n: num(files.length), failed: num(failed) }) : t('gallery.downloaded', { n: num(files.length) }));
 }
 
 // ---------- image viewer: zoom (wheel, buttons, keys), pan (drag), properties, thumbnail strip ----------
@@ -3481,6 +3751,9 @@ document.addEventListener('keydown', (e) => {
   else if (k.toLowerCase() === 'i') { handled(); $('lightbox').querySelector('[data-lb="info"]').click(); }
 }, true);
 
+// the Gallery's image lists (and the subagent chips' counts): only while the page is visible
+setInterval(() => { if (document.visibilityState === 'visible' && !serverOff && SRC.ready) allPanes().forEach((p) => p.key && p.loadImages()); }, 4000);
+
 // keep polling in a background tab when notifications are on, so they can fire
 setInterval(() => { if ((document.visibilityState === 'visible' || ui.notify) && !serverOff && SRC.ready) loadSessions(); }, 4000);
 
@@ -3670,6 +3943,11 @@ document.addEventListener('keydown', (e) => {
   if (ui.tab === 'sessions' && activePane && activePane.key && k === 'i' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.target.closest('input,textarea,select,[contenteditable]')) {
     e.preventDefault();
     activePane.toggleInfo();
+    return;
+  }
+  if (ui.tab === 'sessions' && activePane && activePane.key && k === 'g' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.target.closest('input,textarea,select,[contenteditable]')) {
+    e.preventDefault();
+    activePane.toggleGallery();
     return;
   }
   if (ui.tab === 'sessions' && activePane && activePane.key && ((e.ctrlKey && k === 'f') || e.key === 'F3')) {

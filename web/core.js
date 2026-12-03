@@ -238,6 +238,88 @@
     return { tasks, rest: text.trim() };
   }
 
+  // ---------- every image of a session, subagents included (the Gallery) ----------
+  // `scanImages(st, lines, agent, storeImage)` adds the images found in `lines` (complete transcript lines, in
+  // order, read from where the last call stopped) to `st.items`. `st` (from `imageState()`) remembers the tool
+  // calls not answered yet, so a screenshot is labelled with the tool that took it. Lines without an image or a
+  // tool call are skipped before parsing. Item: { url, agent, ts, kind: 'you' | 'task' | 'tool', tool, sum }.
+  const IMG_SCAN_HINT = /"type"\s*:\s*"(image|tool_use)"/;
+  const imageState = () => ({ items: [], tools: new Map(), seen: new Set() });
+  function scanImages(st, lines, agent, storeImage) {
+    agent = agent || '';
+    for (const l of lines) {
+      if (!IMG_SCAN_HINT.test(l)) continue;
+      let lineTs;
+      for (const ev of convert(l, !!agent, storeImage)) {
+        if (ev.k === 'tool') { st.tools.set(ev.id, { name: ev.name, sum: ev.sum, ts: ev.ts }); continue; }
+        if (ev.k === 'result') {
+          const tool = st.tools.get(ev.id);
+          st.tools.delete(ev.id); // answered: nothing else will point at it
+          if (!ev.images) continue;
+          if (lineTs === undefined) { try { lineTs = JSON.parse(l).timestamp || ''; } catch (e) { lineTs = ''; } }
+          for (const url of ev.images) add(st, { url, agent, ts: lineTs || (tool && tool.ts) || '', kind: 'tool', tool: tool ? tool.name : '', sum: tool ? tool.sum : '' });
+        } else if (ev.images) {
+          for (const url of ev.images) add(st, { url, agent, ts: ev.ts || '', kind: agent ? 'task' : 'you', tool: '', sum: '' });
+        }
+      }
+    }
+    return st;
+  }
+  // the same picture twice (a queued prompt and its message, a repeated screenshot) shows once
+  function add(st, item) {
+    if (st.seen.has(item.url)) return;
+    st.seen.add(item.url);
+    st.items.push(item);
+  }
+  // all files' items in one list, oldest first (a stable sort keeps file order for equal or missing times). The same
+  // picture in two transcripts stays twice: each subagent's count is what it took.
+  function mergeImages(lists) {
+    return [].concat(...lists).map((x, i) => [Date.parse(x.ts) || 0, i, x]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((x) => x[2]);
+  }
+
+  // ---------- a .zip of files, stored as-is (images are compressed already), for "download all" ----------
+  const CRC_T = (() => {
+    const t = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; }
+    return t;
+  })();
+  function crc32(b) {
+    let c = ~0;
+    for (let i = 0; i < b.length; i++) c = CRC_T[(c ^ b[i]) & 255] ^ (c >>> 8);
+    return ~c >>> 0;
+  }
+  // files: [{ name, data: Uint8Array }] -> Uint8Array of the archive (names in UTF-8, flag bit 11)
+  function zipStore(files, date = new Date()) {
+    const enc = new TextEncoder();
+    const dt = ((date.getFullYear() - 1980) << 9) | ((date.getMonth() + 1) << 5) | date.getDate();
+    const tm = (date.getHours() << 11) | (date.getMinutes() << 5) | (date.getSeconds() >> 1);
+    const parts = [], central = [];
+    let off = 0;
+    for (const f of files) {
+      const name = enc.encode(f.name), n = f.data.length, crc = crc32(f.data);
+      const h = new DataView(new ArrayBuffer(30));
+      h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true);
+      h.setUint16(10, tm, true); h.setUint16(12, dt, true); h.setUint32(14, crc, true);
+      h.setUint32(18, n, true); h.setUint32(22, n, true); h.setUint16(26, name.length, true);
+      parts.push(new Uint8Array(h.buffer), name, f.data);
+      const c = new DataView(new ArrayBuffer(46));
+      c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x0800, true);
+      c.setUint16(12, tm, true); c.setUint16(14, dt, true); c.setUint32(16, crc, true);
+      c.setUint32(20, n, true); c.setUint32(24, n, true); c.setUint16(28, name.length, true); c.setUint32(42, off, true);
+      central.push(new Uint8Array(c.buffer), name);
+      off += 30 + name.length + n;
+    }
+    const size = central.reduce((a, x) => a + x.length, 0);
+    const e = new DataView(new ArrayBuffer(22));
+    e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true);
+    e.setUint32(12, size, true); e.setUint32(16, off, true);
+    const all = parts.concat(central, [new Uint8Array(e.buffer)]);
+    const out = new Uint8Array(all.reduce((a, x) => a + x.length, 0));
+    let at = 0;
+    for (const x of all) { out.set(x, at); at += x.length; }
+    return out;
+  }
+
   // ---------- what a finished subagent left running ----------
   // A subagent can end its turn ("waiting for the tests") while commands it started in the background still run:
   // Claude Code then marks it finished, and nothing in its transcript will say when they end. `openBg(text)` lists
@@ -520,5 +602,6 @@
   return {
     PER_PROJECT, EDGE_BYTES, META_CONCURRENCY, META_V, convert, toolEvent, toolSummary, textOf, cleanPrompt, stripReminders,
     updateMeta, listSessions, cmdPaths, locateTasks, openBg, bgRunning, exitedText, BG_STALE, parsePending, parseUsage, edgeLines, mapLimit, packMeta, unpackMeta, splitLines, safeDir, safeId, basename, pendingInTranscript, textDir, preDirs,
+    imageState, scanImages, mergeImages, crc32, zipStore,
   };
 });

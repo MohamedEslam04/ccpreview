@@ -14,10 +14,14 @@
  *   source.usage()              -> Promise<plan usage recorded by the statusline tap | null>   (folder mode: needs dataState 'ready')
  *   source.task(ref, task, since) -> Promise<output file of a background command | { unsupported: true, need } | null on failure>
  *                                 folder mode: needs the temp folder connected (tmpState, pickTmp, reconnectTmp)
+ *   source.images(ref, since)   -> Promise<{ sig, items } | { same: true } | null on failure>   every image of the session
+ *                                 and its subagents, oldest first (see core.scanImages); `since` is the last `sig`
  */
 (function () {
   'use strict';
   const core = window.CCPreviewCore;
+  const MAX_IMG_BYTES = 400e6; // decoded images kept as blob URLs (folder mode)
+  const MAX_REPLAY_EVENTS = 300e3; // converted events kept for reopening sessions (folder mode)
   const isLocalServer = location.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(location.hostname) && !!location.port;
 
   // ---------------------------------------------------------------- server
@@ -55,6 +59,13 @@
       const qs = `id=${encodeURIComponent(ref.id)}&task=${encodeURIComponent(task)}` + (since ? `&since=${encodeURIComponent(since)}` : '');
       try {
         const r = await fetch('/api/task?' + qs);
+        return r.ok ? await r.json() : null;
+      } catch (e) { return null; }
+    }
+    async images(ref, since) {
+      const qs = `dir=${encodeURIComponent(ref.dir)}&id=${encodeURIComponent(ref.id)}` + (since ? `&since=${encodeURIComponent(since)}` : '');
+      try {
+        const r = await fetch('/api/images?' + qs);
         return r.ok ? await r.json() : null;
       } catch (e) { return null; }
     }
@@ -158,7 +169,11 @@ const forgetMeta = () => idb('meta', 'readwrite', (s) => s.delete('projects')).c
       this.pending = null;   // a remembered handle that needs a click to re-grant access
       this.ready = false;
       this.metaCache = new Map();
-      this.imgs = new Map();
+      this.imgs = new Map(); // image key -> { url, bytes }, least recently used first (see storeImage)
+      this.imgBytes = 0;
+      this.replays = new Map(); // transcript -> { off, evs, n }: events already converted, so reopening reads only what's new
+      this.replayN = 0;
+      this.imgScans = new Map(); // transcript -> { off, st }: the Gallery's scan, continued from where it stopped
       this.agentBorn = new Map();
       this.bgScans = new Map(); // subagent -> { sig, open }: what its transcript started and never saw end
       this.bgEnded = new Set();
@@ -325,15 +340,32 @@ const forgetMeta = () => idb('meta', 'readwrite', (s) => s.delete('projects')).c
           } catch (e) { return null; }
         },
         storeImage(src) {
-          // decode once per image; the same screenshot shows up on every replay
-          const key = src.data.length + ':' + src.data.slice(0, 48) + src.data.slice(-48);
-          let url = self.imgs.get(key);
-          if (!url) {
-            const bin = atob(src.data);
-            const buf = new Uint8Array(bin.length);
-            for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
-            url = URL.createObjectURL(new Blob([buf], { type: src.media_type }));
-            self.imgs.set(key, url);
+          // decode once per image; the same screenshot shows up on every replay. The key samples the whole string
+          // (two screenshots of one size share their start and end, so those alone would mix them up).
+          const d = src.data, step = Math.max(1, Math.floor(d.length / 32));
+          let key = d.length + ':';
+          for (let i = 0; i < d.length; i += step) key += d.slice(i, i + 12);
+          key += d.slice(-48);
+          const hit = self.imgs.get(key);
+          if (hit) { self.imgs.delete(key); self.imgs.set(key, hit); return hit.url; }
+          const bin = atob(d);
+          const buf = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+          const url = URL.createObjectURL(new Blob([buf], { type: src.media_type }));
+          self.imgs.set(key, { url, bytes: buf.length });
+          self.imgBytes += buf.length;
+          // over the cap: free the oldest. Cached replays and scans may still point at them, so drop those too:
+          // they are rebuilt from the files (and the images decoded again) the next time they are needed.
+          if (self.imgBytes > MAX_IMG_BYTES) {
+            for (const [k, v] of self.imgs) {
+              if (self.imgBytes <= MAX_IMG_BYTES * 0.8) break;
+              self.imgs.delete(k);
+              URL.revokeObjectURL(v.url);
+              self.imgBytes -= v.bytes;
+            }
+            self.replays.clear();
+            self.replayN = 0;
+            self.imgScans.clear();
           }
           return url;
         },
@@ -467,16 +499,30 @@ const forgetMeta = () => idb('meta', 'readwrite', (s) => s.delete('projects')).c
       return job;
     }
 
-    // live view: re-read the file every second and pass on what was appended
+    // Live view: re-read the file every second and pass on what was appended. What was converted before is kept
+    // (bounded, least recently used dropped first), so reopening a session or a second pane on it replays from
+    // memory and reads only the bytes added since.
     open(ref, h) {
+      const rkey = `${ref.dir}/${ref.id}/${ref.agent || ''}`;
       let offset = 0, closed = false, busy = false, first = true, pendingSig = '';
+      const cached = this.replays.get(rkey);
       const pump = async () => {
         if (closed || busy || !this.ready) return;
         busy = true;
         try {
+          if (first && cached && this.replays.get(rkey) === cached) {
+            this.replays.delete(rkey); this.replays.set(rkey, cached); // most recently used
+            const at = cached.off, n = cached.evs.length; // another view may append while this one replays
+            for (let i = 0; i < n && !closed; i += 2000) {
+              h.events(cached.evs.slice(i, Math.min(n, i + 2000)));
+              await new Promise((res) => setTimeout(res, 0));
+            }
+            offset = at;
+          }
+          const start = offset;
           const r = await this.adapter.readLines(ref, offset);
           if (closed) return;
-          if (r.reset) { h.reset(); pendingSig = ''; }
+          if (r.reset) { h.reset(); pendingSig = ''; this.dropReplay(rkey); }
           offset = r.offset;
           if (!ref.agent && this.dataRoot) {
             // the question the hook reports as waiting: sent when it appears, changes or goes away
@@ -484,11 +530,13 @@ const forgetMeta = () => idb('meta', 'readwrite', (s) => s.delete('projects')).c
             const sig = p ? `${p.id}:${p.at}` : '';
             if (sig !== pendingSig && !closed) { pendingSig = sig; h.events([{ k: 'pending', p }]); }
           }
+          const fresh = [];
           for (let i = 0; i < r.lines.length && !closed; i += 400) {
             const ev = r.lines.slice(i, i + 400).flatMap((l) => core.convert(l, !!ref.agent, this.adapter.storeImage));
-            if (ev.length) h.events(ev);
+            if (ev.length) { h.events(ev); fresh.push(ev); }
             await new Promise((res) => setTimeout(res, 0));
           }
+          if (!closed) this.keepReplay(rkey, r.reset ? 0 : start, r.offset, [].concat(...fresh));
           if (first && !closed) { first = false; h.ready(); }
         } finally {
           busy = false;
@@ -498,6 +546,65 @@ const forgetMeta = () => idb('meta', 'readwrite', (s) => s.delete('projects')).c
       pump();
       const iv = setInterval(pump, 1000);
       return { close() { closed = true; clearInterval(iv); } };
+    }
+    // add events converted from bytes [from, to) to the cache, only if they continue it exactly
+    keepReplay(rkey, from, to, evs) {
+      let c = this.replays.get(rkey);
+      if (!c) { if (from !== 0) return; c = { off: 0, evs: [] }; this.replays.set(rkey, c); }
+      if (c.off !== from) return; // another view got there first
+      c.off = to;
+      if (!evs.length) return;
+      for (const e of evs) c.evs.push(e);
+      this.replayN += evs.length;
+      if (c.evs.length > MAX_REPLAY_EVENTS / 4) this.dropReplay(rkey); // too big to be worth keeping
+      for (const k of this.replays.keys()) {
+        if (this.replayN <= MAX_REPLAY_EVENTS) break;
+        this.dropReplay(k);
+      }
+    }
+    dropReplay(rkey) {
+      const c = this.replays.get(rkey);
+      if (!c) return;
+      this.replayN -= c.evs.length;
+      this.replays.delete(rkey);
+    }
+
+    // Every image of a session and its subagents (the Gallery). Each transcript's scan continues from where it
+    // stopped; `sig` is every file's size, so an unchanged session costs only a directory listing.
+    async images(ref, since) {
+      if (!this.ready) return null;
+      try {
+        const refs = [{ dir: ref.dir, id: ref.id, agent: '' }];
+        const sizes = [];
+        try {
+          sizes.push((await (await (await this.root.getDirectoryHandle(ref.dir)).getFileHandle(ref.id + '.jsonl')).getFile()).size);
+        } catch (e) { return null; }
+        try {
+          const sub = await (await (await this.root.getDirectoryHandle(ref.dir)).getDirectoryHandle(ref.id)).getDirectoryHandle('subagents');
+          const files = [];
+          for await (const [name, fh] of dirEntries(sub)) {
+            const m = name.match(/^agent-([\w-]+)\.jsonl$/);
+            if (m && fh.kind === 'file') files.push([m[1], fh]);
+          }
+          files.sort((a, b) => (a[0] < b[0] ? -1 : 1));
+          await core.mapLimit(files, core.META_CONCURRENCY, async ([aid, fh]) => { files.find((x) => x[0] === aid)[2] = (await fh.getFile()).size; });
+          for (const [aid, , size] of files) { refs.push({ dir: ref.dir, id: ref.id, agent: aid }); sizes.push(size); }
+        } catch (e) { /* no subagents */ }
+        const sig = refs.map((r, i) => `${r.agent}:${sizes[i]}`).join(',');
+        if (since && since === sig) return { same: true };
+        const lists = [];
+        for (const r of refs) {
+          const k = `${r.dir}/${r.id}/${r.agent}`;
+          let c = this.imgScans.get(k);
+          if (!c) { c = { off: 0, st: core.imageState() }; this.imgScans.set(k, c); }
+          const got = await this.adapter.readLines(r, c.off);
+          if (got.reset) c.st = core.imageState();
+          c.off = got.offset;
+          core.scanImages(c.st, got.lines, r.agent, this.adapter.storeImage);
+          lists.push(c.st.items);
+        }
+        return { sig, items: core.mergeImages(lists) };
+      } catch (e) { return null; }
     }
   }
 
