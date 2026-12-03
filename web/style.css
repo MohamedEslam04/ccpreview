@@ -889,3 +889,82 @@ details.thinking .th-body { padding: 4px 12px; border-inline-start: 2px solid va
   .w-head h1 { font-size: 21px; }
 }
 .keys { unicode-bidi: isolate; white-space: nowrap; }
+
+/* ================================================================
+   Gallery: every image of a session and its subagents, beside the transcript
+   ================================================================ */
+.pmain { position: relative; container-type: inline-size; }
+.pgal-btn { position: relative; }
+.phead [data-a="gallery"].on { color: var(--accent); background: var(--accent-soft); }
+.pgal-n { position: absolute; top: 1px; inset-inline-end: 0; min-width: 15px; height: 15px; padding: 0 3px; border-radius: 999px; background: var(--accent); color: var(--accent-fg);
+  font-size: 9.5px; font-weight: 700; line-height: 15px; text-align: center; font-variant-numeric: tabular-nums; pointer-events: none; }
+.pgallery { flex: none; width: clamp(260px, 34%, 420px); display: flex; flex-direction: column; min-height: 0; background: var(--panel); border-inline-start: 1px solid var(--line-soft); }
+/* a narrow pane: the panel floats over the transcript instead of squeezing it */
+@container (max-width: 640px) {
+  .pgallery { position: absolute; z-index: 6; inset-block: 0; inset-inline-end: 0; width: min(100%, 340px); box-shadow: 0 8px 30px oklch(0 0 0 / .18); }
+}
+.gal-head { flex: none; display: flex; align-items: center; gap: 6px; padding: 8px 8px 6px 12px; }
+.gal-title { flex: 1; display: inline-flex; align-items: center; gap: 7px; font-weight: 600; font-size: 13px; }
+.gal-title svg { width: 16px; height: 16px; color: var(--accent); }
+.gal-tools { display: inline-flex; gap: 2px; }
+.gal-tools .icon-btn { width: 28px; height: 28px; }
+.gal-tools .icon-btn svg { width: 16px; height: 16px; }
+.gal-tools .icon-btn.on { color: var(--accent); background: var(--accent-soft); }
+.gal-tools .icon-btn:disabled { opacity: .35; cursor: default; background: none; }
+.gal-filters { flex: none; display: flex; flex-wrap: wrap; gap: 5px; padding: 0 10px 8px; }
+.chip.gal-f { height: 24px; padding: 0 8px; gap: 6px; font-size: 11.5px; max-width: 100%; color: var(--muted); cursor: pointer; }
+.chip.gal-f span { overflow: hidden; text-overflow: ellipsis; }
+.chip.gal-f b { font-weight: 600; color: var(--faint); font-variant-numeric: tabular-nums; }
+.chip.gal-f.on { border-color: var(--accent); color: var(--fg); background: var(--accent-soft); }
+.chip.gal-f.on b { color: var(--accent); }
+.gal-hint { flex: none; padding: 0 12px 8px; font-size: 12px; color: var(--muted); }
+.linkish { border: 0; padding: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; }
+.gal-grid { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; padding: 2px 10px 12px; align-content: start; }
+.gal-it { position: relative; margin: 0; display: flex; flex-direction: column; border-radius: var(--r); border: 1px solid var(--line); background: var(--raised); overflow: hidden; transition: border-color .15s, box-shadow .15s; }
+.gal-it:hover { border-color: color-mix(in oklch, var(--accent) 45%, var(--line)); }
+.gal-shot { display: block; aspect-ratio: 4 / 3; background: var(--bg); cursor: zoom-in; }
+.gal-shot img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.gal-grid.picking .gal-shot { cursor: pointer; }
+.gal-it figcaption { display: flex; align-items: center; gap: 4px; padding: 4px 4px 4px 8px; border-top: 1px solid var(--line-soft); font-size: 11px; min-width: 0; }
+.gal-src { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
+.gal-time { flex: none; color: var(--faint); font-variant-numeric: tabular-nums; }
+.gal-jump { flex: none; display: grid; place-items: center; width: 22px; height: 22px; border: 0; border-radius: 5px; background: none; color: var(--muted); cursor: pointer; }
+.gal-jump:hover { background: var(--hover); color: var(--accent); }
+.gal-jump svg { width: 13px; height: 13px; }
+[dir="rtl"] .gal-jump svg { transform: scaleX(-1); }
+.gal-check { position: absolute; top: 6px; inset-inline-start: 6px; display: none; place-items: center; width: 20px; height: 20px; border-radius: 6px; border: 1.5px solid oklch(1 0 0 / .9);
+  background: oklch(0 0 0 / .35); color: #fff; pointer-events: none; }
+.gal-check svg { width: 13px; height: 13px; opacity: 0; }
+.gal-grid.picking .gal-check { display: grid; }
+.gal-it.sel { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.gal-it.sel .gal-check { background: var(--accent); border-color: var(--accent); }
+.gal-it.sel .gal-check svg { opacity: 1; }
+.gal-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; text-align: center; color: var(--muted); font-size: 12.5px; }
+.gal-empty svg { width: 30px; height: 30px; color: var(--faint); }
+.gal-empty p { margin: 0; max-width: 34ch; }
+/* how many images a subagent took, on its chip */
+.chip.pa .pa-img { flex: none; display: inline-flex; align-items: center; gap: 3px; font-size: 10.5px; color: var(--accent); font-variant-numeric: tabular-nums; }
+.chip.pa .pa-img svg { width: 11px; height: 11px; }
+
+/* compare two images: side by side, or a slider over a stack */
+#cmp { position: fixed; inset: 0; z-index: 41; display: flex; flex-direction: column; background: oklch(0.13 0.008 60 / .96); color: oklch(0.93 0.005 70); animation: in .15s var(--ease); }
+#cmp[hidden] { display: none; }
+.cmp-top { flex: none; display: flex; align-items: center; gap: 6px; padding: 10px 14px; }
+.cmp-modes { flex: 1; display: inline-flex; gap: 4px; }
+.cmp-modes button { height: 30px; padding: 0 12px; border: 1px solid oklch(1 0 0 / .18); border-radius: 999px; background: none; color: inherit; font: inherit; font-size: 12.5px; cursor: pointer; }
+.cmp-modes button.on { background: oklch(1 0 0 / .16); border-color: oklch(1 0 0 / .35); }
+.cmp-stage { --cut: 50%; flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 0 14px 14px; position: relative; }
+.cmp-stage figure { margin: 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
+.cmp-img { flex: 1; min-height: 0; display: grid; place-items: center; border-radius: 8px; background: oklch(0 0 0 / .3); overflow: hidden; }
+.cmp-img img { max-width: 100%; max-height: 100%; object-fit: contain; user-select: none; }
+.cmp-stage figcaption { flex: none; font-size: 12px; opacity: .8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; }
+.cmp-handle { display: none; }
+#cmp.slide .cmp-stage { grid-template-columns: 1fr; grid-template-rows: 1fr; cursor: ew-resize; touch-action: none; }
+#cmp.slide .cmp-stage figure { grid-area: 1 / 1; }
+#cmp.slide .cmp-img { background: none; }
+#cmp.slide .cmp-b .cmp-img { clip-path: inset(0 0 0 var(--cut)); }
+#cmp.slide .cmp-a figcaption { text-align: start; }
+#cmp.slide .cmp-b figcaption { text-align: end; }
+#cmp.slide .cmp-a { pointer-events: none; }
+#cmp.slide .cmp-handle { display: block; position: absolute; top: 0; bottom: 34px; left: calc(14px + (100% - 28px) * var(--cut) / 100%); width: 2px; margin-left: -1px; background: oklch(1 0 0 / .85); pointer-events: none; }
+#cmp.slide .cmp-handle span { position: absolute; top: 50%; left: 50%; width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 50%; background: oklch(1 0 0 / .9); box-shadow: 0 2px 8px oklch(0 0 0 / .4); }
