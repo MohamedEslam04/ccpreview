@@ -29,6 +29,9 @@ jobs:
           mkdir -p _site
           cp -R web/. _site/
           cp docs/media/ccpreview-demo.mp4 _site/demo.mp4
+          # S1 browser test page (spikes/s1): served at /ccpreview/s1/ so it runs from a real https origin
+          mkdir -p _site/s1
+          cp spikes/s1/index.html _site/s1/index.html
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
