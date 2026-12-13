@@ -4,7 +4,7 @@ const ed = $('ed'), thumbs = $('thumbs');
 // Where sessions come from: the local `ccpreview` server, or a folder you pick in the browser (see source.js)
 const SRC = CCPreviewSource.create();
 const SERVER = SRC.mode === 'server';
-let sourceState = 'loading'; // ready | offline | needs-folder | needs-permission | unsupported
+let sourceState = 'loading'; // ready | offline | needs-folder | needs-permission | unsupported | blocked
 const LS_PAGES = 'ccpreview.pages.v1'; // notes pages (the only store in folder mode, a backup in server mode)
 const LS_UI = 'ccpreview.ui.v1';       // per-browser UI state: tab, open panes, widths, scroll
 // Language first: the markup is translated before the setup below reads it.
@@ -984,6 +984,12 @@ $('resizer').addEventListener('pointerdown', (e) => {
 });
 $('resizer').addEventListener('dblclick', () => { applyWidth(DEFAULT_W); renderThumbs(); saveUi(); });
 
+// nothing connected yet (hosted page): the setup guide takes the whole view, even if old panes were restored
+function applySetupView(tab) {
+  const setup = !SERVER && sourceState !== 'ready';
+  panesHost.hidden = tab !== 'sessions' || !panes.length || setup;
+  $('vempty').hidden = tab !== 'sessions' || (panes.length > 0 && !setup);
+}
 function setTab(tab) {
   ui.tab = tab;
   document.querySelectorAll('.seg button').forEach((b) => {
@@ -994,10 +1000,7 @@ function setTab(tab) {
   $('pagesPane').hidden = tab !== 'pages';
   $('sessionsPane').hidden = tab !== 'sessions';
   $('edWrap').hidden = tab !== 'pages';
-  // nothing connected yet (hosted page): the setup guide takes the whole view, even if old panes were restored
-  const setup = !SERVER && sourceState !== 'ready';
-  panesHost.hidden = tab !== 'sessions' || !panes.length || setup;
-  $('vempty').hidden = tab !== 'sessions' || (panes.length > 0 && !setup);
+  applySetupView(tab);
   tblbar.hidden = true;
   updateBlank();
   if (tab === 'sessions') { renderSessions(); renderEmptyView(); loadSessions(); }
@@ -1098,11 +1101,14 @@ async function loadSessions() {
     // Later refreshes keep the list on screen and swap it once, or it would shrink while scanning.
     const onProgress = sess.list ? undefined : (partial) => { if (!serverOff) { sess.list = partial; renderSessions(); } };
     sess.list = await SRC.list({ all: dateActive() || ui.groupBy === 'time', more: ui.moreProj || [], onProgress });
+    if (sourceState === 'blocked') { sourceState = 'ready'; applySetupView(ui.tab); } // readable again: back to the sessions
     checkTransitions();
     setServerUi(true);
   } catch (e) {
     setServerUi(false);
     sess.list = null;
+    // the browser refuses to read the folder's files (see FolderSource.noteBlocked): the main view explains why
+    if (e && e.message === 'blocked') { sourceState = 'blocked'; applySetupView(ui.tab); }
   }
   renderSessions();
   renderEmptyView();
@@ -1116,6 +1122,7 @@ function connectHtml() {
   const npx = '<code dir="ltr">npx ccpreview</code>';
   if (SERVER) return `<div class="empty">${t('connect.stopped')}<br><br><button class="btn primary" data-start>${t('srv.start')}</button><p class="connect-hint">${t('connect.stopped_hint', { cmd: npx })}</p></div>`;
   // hosted page: the full guide is in the main view; the sidebar only points at it
+  if (sourceState === 'blocked') return `<div class="empty connect"><p>${t('side.blocked')}</p></div>`;
   const btn = sourceState === 'needs-permission' ? `<button class="btn primary" data-reconnect>${t('connect.allow')}</button>`
     : sourceState === 'unsupported' ? '' : `<button class="btn primary" data-pick>${t('connect.pick')}</button>`;
   return `<div class="empty connect"><p>${t('side.setup')}</p>${btn}</div>`;
@@ -1318,7 +1325,7 @@ function renderSessions() {
   lb.textContent = n ? n : '';
   lb.title = n ? tn('sessions.live_title', n) : '';
 
-  if (!SRC.ready || serverOff) {
+  if (!SRC.ready || serverOff || sourceState === 'blocked') {
     $('sessFilters').innerHTML = '';
     sessList.innerHTML = connectHtml();
     return;
@@ -1427,7 +1434,10 @@ function welcomeHtml() {
   const safe = `<p class="w-safe">${ICON.lock || ''}${t('welcome.safe')}</p>`;
   const dev = `<details class="w-dev"><summary>${t('welcome.dev')}</summary><p>${t('welcome.dev_text')}</p>${copyRow('npx ccpreview')}</details>`;
   let body;
-  if (sourceState === 'needs-permission') {
+  if (sourceState === 'blocked') {
+    body = `<h2>${t('welcome.blocked_title')}</h2><p>${t('welcome.blocked_text', { name: `<b dir="auto">${esc(SRC.folderName || '')}</b>` })}</p>` +
+      `<p>${t('welcome.blocked_run')}</p>${copyRow('npx ccpreview')}`;
+  } else if (sourceState === 'needs-permission') {
     body = `<h2>${t('welcome.back')}</h2><p>${t('welcome.back_text', { name: `<b dir="auto">${esc(SRC.folderName || '')}</b>` })}</p>` +
       `<button class="btn primary big" data-reconnect>${t('connect.allow')}</button>`;
   } else if (sourceState === 'unsupported' && IS_PHONE) {
