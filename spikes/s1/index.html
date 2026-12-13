@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ccpreview S1: browser test</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 860px; margin: 32px auto; padding: 0 16px; color: #1f1f1f; }
+  h1 { font-size: 22px; margin-bottom: 4px; }
+  .sub { color: #555; margin-top: 0; }
+  ol li { margin-bottom: 6px; }
+  code { background: #f2f2f2; padding: 1px 5px; border-radius: 4px; }
+  button { font: inherit; padding: 8px 16px; border-radius: 8px; border: 1px solid #c5c5c5; background: #fff; cursor: pointer; }
+  button.primary { background: #c15f3c; border-color: #c15f3c; color: #fff; }
+  table { border-collapse: collapse; width: 100%; margin-top: 16px; }
+  th, td { text-align: left; padding: 8px; border-bottom: 1px solid #e5e5e5; vertical-align: top; }
+  td.res { font-weight: 600; white-space: nowrap; }
+  .pass { color: #1b7f3b; } .fail { color: #b3261e; } .wait { color: #8a6d00; } .info { color: #555; }
+  #frameBox { margin-top: 16px; border: 1px dashed #bbb; border-radius: 8px; padding: 8px; }
+  #frameBox iframe { width: 100%; height: 70px; border: 0; }
+  textarea { width: 100%; height: 160px; font: 12px ui-monospace, monospace; margin-top: 8px; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+  input { font: inherit; padding: 6px 8px; width: 90px; }
+</style>
+</head>
+<body>
+<h1>ccpreview S1: can this browser reach the helper app?</h1>
+<p class="sub">This page tests whether a public https site can show a page and data from a small server on this computer (127.0.0.1). Nothing is uploaded; the results stay on this page until you copy them.</p>
+
+<ol>
+  <li>On this computer, run <code>node spikes/s1/server.js</code> from the ccpreview repo and leave it running.</li>
+  <li>Click <b>Run tests</b>. If the browser asks to allow access to this device or the local network, choose <b>Allow</b> and note that it asked.</li>
+  <li>Click <b>Copy results</b> and paste them back.</li>
+</ol>
+
+<div class="row">
+  <button class="primary" id="run">Run tests</button>
+  <label>Port <input id="port" value="4848" inputmode="numeric"></label>
+  <label><input type="checkbox" id="asked" style="width:auto"> The browser showed a permission prompt</label>
+</div>
+
+<table>
+  <thead><tr><th>Test</th><th>Result</th><th>Details</th></tr></thead>
+  <tbody id="rows"></tbody>
+</table>
+
+<div id="frameBox"><span class="info">The helper frame appears here.</span></div>
+
+<div class="row">
+  <button id="copy">Copy results</button>
+  <span id="copied" class="info"></span>
+</div>
+<textarea id="out" readonly></textarea>
+
+<script>
+'use strict';
+const TESTS = [
+  ['perm', 'Permission state (read without asking)'],
+  ['frame', 'Iframe of the helper page (the chosen design)'],
+  ['frameFetch', 'Helper page fetches its own API inside the frame'],
+  ['get', 'fetch GET from this page (CORS)'],
+  ['post', 'fetch POST with preflight (CORS)'],
+  ['sse', 'EventSource live stream (CORS)'],
+  ['img', '<img> from the helper'],
+];
+const results = {};
+const rows = document.getElementById('rows');
+function render() {
+  rows.innerHTML = TESTS.map(([k, label]) => {
+    const r = results[k] || { s: '', d: '' };
+    const cls = { PASS: 'pass', FAIL: 'fail', WAIT: 'wait' }[r.s] || 'info';
+    return `<tr><td>${label}</td><td class="res ${cls}">${r.s || '-'}</td><td>${(r.d || '').replace(/</g, '&lt;')}</td></tr>`;
+  }).join('');
+  document.getElementById('out').value = report();
+}
+function set(k, s, d) { results[k] = { s, d: d || '' }; render(); }
+function report() {
+  const lines = [
+    'ccpreview S1 browser test',
+    'page: ' + location.origin + location.pathname,
+    'time: ' + new Date().toISOString(),
+    'userAgent: ' + navigator.userAgent,
+    'brands: ' + ((navigator.userAgentData && navigator.userAgentData.brands || []).map((b) => b.brand + ' ' + b.version).join(', ') || '-'),
+    'platform: ' + ((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '-'),
+    'permission prompt shown: ' + (document.getElementById('asked').checked ? 'yes' : 'no / not ticked'),
+    '',
+  ];
+  for (const [k, label] of TESTS) {
+    const r = results[k];
+    lines.push(`${r ? r.s || '-' : '-'}\t${label}${r && r.d ? '  (' + r.d + ')' : ''}`);
+  }
+  return lines.join('\n');
+}
+const withTimeout = (p, ms, what) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(what + ' timed out after ' + ms / 1000 + 's')), ms))]);
+const errText = (e) => (e && (e.name ? e.name + ': ' : '') + (e.message || e)) || String(e);
+
+async function permState() {
+  if (!navigator.permissions) return set('perm', 'INFO', 'navigator.permissions not available');
+  const out = [];
+  for (const name of ['local-network-access', 'loopback-network', 'local-network']) {
+    try { out.push(name + '=' + (await navigator.permissions.query({ name })).state); }
+    catch (e) { out.push(name + '=unsupported'); }
+  }
+  set('perm', 'INFO', out.join(', '));
+}
+
+function frameTest(base) {
+  return new Promise((resolve) => {
+    const box = document.getElementById('frameBox');
+    box.innerHTML = '';
+    const f = document.createElement('iframe');
+    f.title = 'helper';
+    f.setAttribute('allow', 'local-network-access; loopback-network; local-network');
+    let done = false, fetched = false;
+    const t0 = performance.now();
+    const onMsg = (e) => {
+      if (e.origin !== base) return;
+      const m = e.data || {};
+      if (m.s1 === 'frame-ok' && !done) { done = true; set('frame', 'PASS', `loaded in ${Math.round(performance.now() - t0)} ms`); }
+      if (m.s1 === 'frame-fetch-ok') { fetched = true; set('frameFetch', 'PASS', 'got ' + JSON.stringify(m.j)); }
+      if (m.s1 === 'frame-fetch-fail') { fetched = true; set('frameFetch', 'FAIL', m.e); }
+      if (done && fetched) { removeEventListener('message', onMsg); resolve(); }
+    };
+    addEventListener('message', onMsg);
+    set('frame', 'WAIT', 'waiting up to 30s (answer any browser prompt)');
+    set('frameFetch', 'WAIT', '');
+    f.src = base + '/frame';
+    box.appendChild(f);
+    setTimeout(() => {
+      removeEventListener('message', onMsg);
+      if (!done) set('frame', 'FAIL', 'no message from the frame in 30s: blocked, refused, or the server is not running');
+      if (!fetched) set('frameFetch', 'FAIL', done ? 'no answer in 30s' : 'frame did not load');
+      resolve();
+    }, 30000);
+  });
+}
+
+async function getTest(base) {
+  set('get', 'WAIT', '');
+  try {
+    const r = await withTimeout(fetch(base + '/ping', { cache: 'no-store' }), 30000, 'GET');
+    set('get', r.ok ? 'PASS' : 'FAIL', 'HTTP ' + r.status + ' ' + JSON.stringify(await r.json()));
+  } catch (e) { set('get', 'FAIL', errText(e)); }
+}
+async function postTest(base) {
+  set('post', 'WAIT', '');
+  try {
+    const r = await withTimeout(fetch(base + '/echo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hello: 'ccpreview' }) }), 30000, 'POST');
+    set('post', r.ok ? 'PASS' : 'FAIL', 'HTTP ' + r.status + ' ' + JSON.stringify(await r.json()));
+  } catch (e) { set('post', 'FAIL', errText(e)); }
+}
+function sseTest(base) {
+  set('sse', 'WAIT', '');
+  return new Promise((resolve) => {
+    let n = 0, es;
+    const finish = (s, d) => { if (es) es.close(); set('sse', s, d); resolve(); };
+    try { es = new EventSource(base + '/sse'); } catch (e) { return finish('FAIL', errText(e)); }
+    es.onmessage = () => { if (++n >= 3) finish('PASS', 'received 3 messages'); };
+    es.onerror = () => { if (n < 3) finish(n ? 'FAIL' : 'FAIL', n ? `stream ended after ${n} messages` : 'could not connect (blocked or server not running)'); };
+    setTimeout(() => { if (n < 3) finish('FAIL', `timed out with ${n} messages`); }, 30000);
+  });
+}
+function imgTest(base) {
+  set('img', 'WAIT', '');
+  return new Promise((resolve) => {
+    const im = new Image();
+    im.onload = () => { set('img', 'PASS', `loaded ${im.naturalWidth}x${im.naturalHeight}`); resolve(); };
+    im.onerror = () => { set('img', 'FAIL', 'image did not load (blocked, mixed content, or server not running)'); resolve(); };
+    im.src = base + '/img.png?t=' + Date.now();
+  });
+}
+
+document.getElementById('run').onclick = async () => {
+  const port = Number(document.getElementById('port').value) || 4848;
+  const base = 'http://127.0.0.1:' + port;
+  for (const k in results) delete results[k];
+  render();
+  await permState();
+  // one at a time, so prompts do not stack and each result is clear
+  await frameTest(base);
+  await getTest(base);
+  await postTest(base);
+  await sseTest(base);
+  await imgTest(base);
+  await permState(); // after: did a grant stick?
+};
+document.getElementById('copy').onclick = async () => {
+  const text = report();
+  try { await navigator.clipboard.writeText(text); document.getElementById('copied').textContent = 'Copied.'; }
+  catch (e) { const ta = document.getElementById('out'); ta.select(); document.getElementById('copied').textContent = 'Select-all and copy the box below.'; }
+};
+document.getElementById('asked').onchange = render;
+render();
+</script>
+</body>
+</html>
