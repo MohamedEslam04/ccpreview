@@ -104,6 +104,8 @@ If you pick `~/.claude` (or your home folder) instead of `~/.claude/projects`, c
 
 Firefox and Safari do not support folder access. Use `npx ccpreview` there.
 
+Newer Chromium-based browsers can treat `~/.claude` as system files (seen in Brave 1.101). The picker then says it "can't open this folder because it contains system files", and a folder picked before keeps showing as connected while every file read is refused. The page detects this and says so instead of showing an empty list. Picking the folder again does not help: use `npx ccpreview`.
+
 Three features read files outside `~/.claude/projects`. On the hosted page each one asks you once to choose its folder (the page shows the path), read-only, and the browser remembers it. All of it is optional:
 
 | Feature | Folder to choose | With `npx ccpreview` |
@@ -206,7 +208,7 @@ npx ccpreview usage uninstall   # put your original statusLine back
 | Browser | `npx ccpreview` | Hosted page (folder mode) |
 | --- | --- | --- |
 | Chrome, Edge | Yes | Yes |
-| Brave | Yes | Needs `brave://flags/#file-system-access-api` enabled |
+| Brave | Yes | Needs `brave://flags/#file-system-access-api` enabled; 1.101 and later refuse `~/.claude`, use `npx ccpreview` |
 | Firefox | Yes | No, use `npx ccpreview` |
 | Safari | Yes | No, use `npx ccpreview` |
 | Chrome or Edge older than 86 | Yes | No, the page asks you to update the browser |
@@ -261,7 +263,7 @@ ccpreview بيوريك Claude Code بيعمل إيه دلوقتي، في الم�
 التشغيل:
 
 - `npx ccpreview` وبعدين افتح `http://127.0.0.1:4747`. بيشتغل في كل المتصفحات ومحتاج Node 18 أو أحدث.
-- من غير تثبيت: افتح <https://mohamedeslam04.github.io/ccpreview/> واختار فولدر `~/.claude/projects` مرة واحدة (Chrome أو Edge). لو الفولدر مستخبي: `Ctrl+H` على لينكس، `Cmd+Shift+.` على ماك. حالة git محتاجة `npx ccpreview`.
+- من غير تثبيت: افتح <https://mohamedeslam04.github.io/ccpreview/> واختار فولدر `~/.claude/projects` مرة واحدة (Chrome أو Edge). لو الفولدر مستخبي: `Ctrl+H` على لينكس، `Cmd+Shift+.` على ماك. حالة git محتاجة `npx ccpreview`. لو المتصفح قالك إن الفولدر فيه system files (حصلت في Brave 1.101)، يبقى بيرفض `~/.claude` واختياره تاني مش هيفرق: استخدم `npx ccpreview`.
 - الخصوصية: مفيش حاجة بتترفع لأي مكان. السيرفر على `127.0.0.1` بس، والوصول للفولدر قراية بس. الملاحظات في `~/.ccpreview/pages.json` (السيرفر) أو في `localStorage` (الفولدر).
 
 ## Disclaimer
