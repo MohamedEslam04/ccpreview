@@ -168,6 +168,7 @@ const forgetMeta = () => idb('meta', 'readwrite', (s) => s.delete('projects')).c
       this.root = null;      // FileSystemDirectoryHandle of ~/.claude/projects
       this.pending = null;   // a remembered handle that needs a click to re-grant access
       this.ready = false;
+      this.blocked = false;  // the browser refused to read a file in the folder (see noteBlocked)
       this.metaCache = new Map();
       this.imgs = new Map(); // image key -> { url, bytes }, least recently used first (see storeImage)
       this.imgBytes = 0;
@@ -222,8 +223,13 @@ const forgetMeta = () => idb('meta', 'readwrite', (s) => s.delete('projects')).c
       this.root = h;
       this.pending = null;
       this.ready = true;
+      this.blocked = false;
       this.metaCache.clear();
     }
+    // Chromium (Brave 1.101 among others) now treats ~/.claude as system files: a folder picked before keeps
+    // its permission and can still be listed, but every file read throws SecurityError. Remembered so list()
+    // can say so instead of showing an empty list.
+    noteBlocked(e) { if (e && e.name === 'SecurityError') this.blocked = true; }
     // Needs a user gesture (button click).
     async reconnect() {
       if (!this.pending) return this.pick();
@@ -283,7 +289,7 @@ const forgetMeta = () => idb('meta', 'readwrite', (s) => s.delete('projects')).c
             try {
               const f = await h.getFile();
               return { id: name.slice(0, -6), size: f.size, mtime: f.lastModified };
-            } catch (e) { return null; /* vanished */ }
+            } catch (e) { self.noteBlocked(e); return null; /* vanished, or the browser refuses it */ }
           });
           return rows.filter(Boolean);
         },
@@ -321,7 +327,7 @@ const forgetMeta = () => idb('meta', 'readwrite', (s) => s.delete('projects')).c
         },
         async readLines(ref, offset) {
           let f;
-          try { f = await (await fileHandle(ref)).getFile(); } catch (e) { return { lines: [], offset, reset: false }; }
+          try { f = await (await fileHandle(ref)).getFile(); } catch (e) { self.noteBlocked(e); return { lines: [], offset, reset: false }; }
           let reset = false;
           if (f.size < offset) { offset = 0; reset = true; }
           if (f.size === offset) return { lines: [], offset, reset };
@@ -337,7 +343,7 @@ const forgetMeta = () => idb('meta', 'readwrite', (s) => s.delete('projects')).c
             const head = new Uint8Array(await f.slice(0, bytes).arrayBuffer());
             const tail = new Uint8Array(await f.slice(f.size - bytes).arrayBuffer());
             return core.edgeLines(head, tail, f.size);
-          } catch (e) { return null; }
+          } catch (e) { self.noteBlocked(e); return null; }
         },
         storeImage(src) {
           // decode once per image; the same screenshot shows up on every replay. The key samples the whole string
@@ -489,7 +495,9 @@ const forgetMeta = () => idb('meta', 'readwrite', (s) => s.delete('projects')).c
     list({ all, more, onProgress } = {}) {
       if (!this.ready) return Promise.reject(new Error('not-connected'));
       const job = this.chain.then(async () => {
+        this.blocked = false;
         const list = await core.listSessions(this.adapter, this.metaCache, all ? new Set(['*']) : new Set(more || []), onProgress);
+        if (this.blocked && !list.length) throw new Error('blocked');
         const sig = this.metaSig();
         if (sig !== this.savedSig) { this.savedSig = sig; saveMeta(core.packMeta(this.metaCache)).catch(() => {}); }
         const asking = await this.askingIds();
