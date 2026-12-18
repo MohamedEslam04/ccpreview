@@ -651,9 +651,27 @@
     return DIGEST_ORDER.filter((k) => seen.has(k)).map((k) => ({ k, n: seen.get(k).size }));
   }
 
+  // First-visit tips: where a popover (pop = {w,h}) goes next to the target's rect inside the window (view = {w,h}).
+  // beside = left or right of the target (toward the main area first), otherwise below it (above when that has no room).
+  // `arrow` is how far along the popover's edge the target's middle is, so the arrow points at it.
+  function tipPlacement({ rect, pop, view, rtl, beside, gap = 12, margin = 8 }) {
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(v, hi));
+    const cx = (rect.left + rect.right) / 2, cy = (rect.top + rect.bottom) / 2;
+    if (beside) {
+      const roomRight = view.w - margin - (rect.right + gap) >= pop.w;
+      const roomLeft = rect.left - gap - margin >= pop.w;
+      const right = rtl ? !roomLeft && roomRight : roomRight || !roomLeft;
+      const top = clamp(cy - pop.h / 2, margin, Math.max(margin, view.h - pop.h - margin));
+      return { side: right ? 'right' : 'left', left: right ? rect.right + gap : rect.left - gap - pop.w, top, arrow: clamp(cy - top, 14, pop.h - 14) };
+    }
+    const below = rect.bottom + gap + pop.h <= view.h - margin || rect.top - gap - pop.h < margin;
+    const left = clamp(cx - pop.w / 2, margin, Math.max(margin, view.w - pop.w - margin));
+    return { side: below ? 'below' : 'above', left, top: below ? rect.bottom + gap : rect.top - gap - pop.h, arrow: clamp(cx - left, 14, pop.w - 14) };
+  }
+
   return {
     PER_PROJECT, EDGE_BYTES, META_CONCURRENCY, META_V, convert, toolEvent, toolSummary, textOf, cleanPrompt, stripReminders,
     updateMeta, listSessions, cmdPaths, locateTasks, openBg, bgRunning, exitedText, BG_STALE, parsePending, parseUsage, edgeLines, mapLimit, packMeta, unpackMeta, splitLines, safeDir, safeId, basename, pendingInTranscript, textDir, preDirs,
-    imageState, scanImages, mergeImages, crc32, zipStore, plainText, toolKind, toolDigest,
+    imageState, scanImages, mergeImages, crc32, zipStore, plainText, toolKind, toolDigest, tipPlacement,
   };
 });

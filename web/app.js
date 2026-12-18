@@ -30,6 +30,7 @@ const ICON = {
   x: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>',
   chev: '<svg class="chev" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>',
   chevDown: '<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>',
+  bulb: '<svg viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5c.7.7 1 1.5 1 2.5h6c0-1 .3-1.8 1-2.5A6 6 0 0 0 12 3z"/></svg>',
   chevUp: '<svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg>',
   image: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/></svg>',
   copy: '<svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>',
@@ -49,7 +50,7 @@ const ICON = {
 };
 
 let state = { pages: [{ html: '', name: '' }], cur: 0 };
-let ui = { tab: 'sessions', sess: null, panes: [], activePane: 0, sidew: DEFAULT_W, collapsed: false, theme: 'auto', shut: [], edScroll: {}, viewScroll: {}, openAgents: [], closedAgents: [], contentW: 'md' };
+let ui = { tab: 'sessions', sess: null, panes: [], activePane: 0, sidew: DEFAULT_W, collapsed: false, theme: 'auto', shut: [], edScroll: {}, viewScroll: {}, openAgents: [], closedAgents: [], contentW: 'md', stripOpen: {}, tipsDone: false };
 
 // =====================================================================
 // helpers
@@ -281,6 +282,7 @@ function loadUi() {
   if (!Array.isArray(ui.openAgents)) ui.openAgents = [];
   if (!Array.isArray(ui.closedAgents)) ui.closedAgents = [];
   if (!WIDTHS[ui.contentW]) ui.contentW = 'md';
+  if (!ui.stripOpen || typeof ui.stripOpen !== 'object') ui.stripOpen = {};
   if (!Array.isArray(ui.panes)) ui.panes = [];
   if (!Array.isArray(ui.vtabs)) ui.vtabs = [];
   if (!Array.isArray(ui.moreProj)) ui.moreProj = [];
@@ -984,7 +986,7 @@ $('open').onclick = () => setCollapsed(false);
 
 // =====================================================================
 // settings menu: the gear in the sidebar footer. Every item has an icon, a label and its current state.
-// Add a row to settingsItems() to give it a place here (the "Simple view" and "Show tips" toggles are meant to land in it).
+// Add a row to settingsItems() to give it a place here.
 // =====================================================================
 function settingsItems() {
   const perm = 'Notification' in window ? Notification.permission : 'unsupported';
@@ -1002,6 +1004,7 @@ function settingsItems() {
   items.push({ k: 'theme', icon: ICON[{ auto: 'auto', light: 'sun', dark: 'moon' }[ui.theme]], label: t('settings.theme'), value: themeValue, keep: true, run: cycleTheme });
   items.push({ k: 'simple', icon: ICON.list, label: t('settings.simple'), on: simpleView(), keep: true, run: () => setSimple(!simpleView()), value: t(simpleView() ? 'settings.on' : 'settings.off') });
   items.push({ k: 'card', icon: ICON.page, label: t('settings.card'), on: !ui.hideCard, keep: true, run: () => setCard(!!ui.hideCard), value: t(ui.hideCard ? 'settings.off' : 'settings.on') });
+  items.push({ k: 'tips', icon: ICON.bulb, label: t('settings.tips'), run: () => startTips(true) });
   items.push({ k: 'hide', icon: ICON.sidebar, label: t('settings.hide'), hint: 'Ctrl+\\', run: () => setCollapsed(true) });
   return items;
 }
@@ -1094,6 +1097,7 @@ function setTab(tab) {
   $('sessionsPane').hidden = tab !== 'sessions';
   $('edWrap').hidden = tab !== 'pages';
   applySetupView(tab);
+  if (tab !== 'sessions') endTips();
   renderSettings(); // Export / Import pages belong to the Pages tab
   tblbar.hidden = true;
   updateBlank();
@@ -1208,6 +1212,7 @@ async function loadSessions() {
   renderEmptyView();
   allPanes().forEach((p) => p.renderHead());
   renderTabs();
+  maybeStartTips();
   if (!SERVER) loadUsage(); // folder mode: appears once the source is ready
 }
 
@@ -1780,8 +1785,7 @@ class Pane {
       `<button class="icon-btn" data-a="split" data-i18n-title="pane.split_tip">${SPLIT_ICON}</button>` +
       `<button class="icon-btn" data-a="close" data-i18n-title="pane.close_tip">${ICON.x}</button></header>` +
       '<div class="psumcard" hidden></div>' +
-      '<div class="pagents" hidden></div>' +
-      '<div class="pbg" hidden></div><div class="pbg-view" hidden></div>' +
+      '<div class="pstrips"><div class="pagents" hidden></div><div class="pbg" hidden></div></div><div class="pbg-view" hidden></div>' +
       '<div class="pinfo" hidden></div>' +
       '<div class="psearch" hidden><div class="ps-row">' +
       '<label class="field ps-field"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input class="ps-q" data-i18n-placeholder="pane.search_ph" autocomplete="off" spellcheck="false"></label>' +
@@ -1826,7 +1830,6 @@ class Pane {
     this.q('.pbg-view').addEventListener('click', (e) => this.onBgView(e));
     if (ui.infoOpen) { this.q('.pinfo').hidden = false; this.q('[data-a="info"]').classList.add('on'); }
     this.gal = { items: [], sig: '', f: 'all', pick: false, sel: new Set(), busy: false, sess: '' };
-    if (ui.galleryOpen) { this.q('.pgallery').hidden = false; this.q('[data-a="gallery"]').classList.add('on'); }
     this.q('.pgallery').addEventListener('click', (e) => this.onGallery(e));
     this.q('.pjump').onclick = () => this.toBottom(true);
     this.rail = this.q('.prail');
@@ -2073,7 +2076,10 @@ class Pane {
     this.rail.hidden = false;
     this.reset();
     // the Gallery belongs to the session: moving between it and its subagents keeps it
-    if (this.gal.sess !== `${k.dir}/${k.id}`) this.gal = { ...this.gal, items: [], sig: '', f: 'all', sel: new Set(), sess: `${k.dir}/${k.id}` };
+    if (this.gal.sess !== `${k.dir}/${k.id}`) {
+      this.gal = { ...this.gal, items: [], sig: '', f: 'all', sel: new Set(), sess: `${k.dir}/${k.id}` };
+      this.toggleGallery(false); // it opens only when you open it in this pane
+    }
     this.renderGallery();
     this.renderHead();
     if (!SRC.ready || serverOff) return;
@@ -2091,6 +2097,7 @@ class Pane {
     if (this.es) { this.es.close(); this.es = null; }
     this.restoring = false;
     this.rail.hidden = true;
+    this.toggleGallery(false);
     this.q('.pmeta').textContent = '';
     this.body.innerHTML = `<div class="vempty-in vgone"><b>${t('pane.gone_title')}</b><p>${t('pane.gone_why')}</p><button class="btn" data-gone-close>${t('pane.gone_close')}</button></div>`;
     this.body.querySelector('[data-gone-close]').onclick = () => closePane(this);
@@ -2124,6 +2131,7 @@ class Pane {
     this.q('.pmeta').textContent = t('pane.empty_meta');
     this.q('.plive').classList.remove('live');
     this.q('.pagents').hidden = true;
+    this.toggleGallery(false);
     this.body.innerHTML = `<div class="vempty-in"><p>${t('pane.empty_body')}</p>${liveQuickList()}</div>`;
   }
 
@@ -2258,8 +2266,16 @@ class Pane {
       (!shown.length ? `<span class="sx-none">${t('strip.none')}</span>` : '');
     // "+N more" sits before the chips: at the end of a scrolling row it would be off-screen
     const moreBtn = more ? `<button class="chip pa more" data-sx="more" title="${esc(t('strip.all', { n: num(items.length) }))}">${t('strip.more', { n: num(more) })}</button>` : '';
-    const html = `<span class="pa-label"${kind === 'bg' ? ` title="${esc(t('bg.tip'))}"` : ''}>${label}${counts}</span>${tools}${moreBtn}${lead || ''}${body}`;
-    bar.classList.toggle('open', big && u.open);
+    // by default a strip is one small count button; the open / closed choice is one setting for every pane
+    const folded = !ui.stripOpen[kind];
+    const run = items.filter((i) => i.g === 'run').length, bad = items.filter((i) => i.bad).length;
+    const sum = `<button class="pa-fold${run ? ' run' : ''}${bad ? ' bad' : ''}" data-sx="fold" aria-expanded="false" title="${esc(t('strip.show'))}"><span class="pf-l">${label}</span><b class="pf-n">${num(items.length)}</b>` +
+      (run ? `<span class="pf-run">${t(groups[0][2], { n: num(run) })}</span>` : '') + (bad ? `<span class="pf-bad">${t('bg.n_failed', { n: num(bad) })}</span>` : '') + '</button>';
+    const html = folded ? sum
+      : `<button class="icon-btn sx-fold" data-sx="fold" aria-expanded="true" title="${esc(t('strip.hide'))}">${ICON.chevUp}</button>` +
+        `<span class="pa-label"${kind === 'bg' ? ` title="${esc(t('bg.tip'))}"` : ''}>${label}${counts}</span>${tools}${moreBtn}${lead || ''}${body}`;
+    bar.classList.toggle('folded', folded);
+    bar.classList.toggle('open', big && u.open && !folded);
     if (!force && bar._html === html) return;
     bar._html = html;
     const a = document.activeElement, typing = a && a.classList && a.classList.contains('sx-q') && bar.contains(a);
@@ -2271,6 +2287,7 @@ class Pane {
   onStrip(kind, e, repaint) {
     const u = this.stripUi(kind);
     const f = e.target.closest('[data-flt]'), x = e.target.closest('[data-sx]');
+    if (x && x.dataset.sx === 'fold') { setStripOpen(kind, !ui.stripOpen[kind]); this.q(kind === 'bg' ? '.pbg' : '.pagents').querySelector('[data-sx="fold"]')?.focus(); return true; }
     if (f) { u.f = u.f === f.dataset.flt ? '' : f.dataset.flt; u.open = u.open || !!u.f; }
     else if (x) u.open = x.dataset.sx === 'more' ? true : !u.open;
     else return false;
@@ -2317,7 +2334,7 @@ class Pane {
     };
     const group = (e) => ({ running: 'run', done: 'done' }[bgState(e)] || 'other');
     const items = list.slice().sort((a, b) => rank(a) - rank(b) || Date.parse(b.ts || 0) - Date.parse(a.ts || 0)).map((e) => ({
-      g: group(e), hay: [e.desc, e.cmd, e.task].join(' ').toLowerCase(), html: chip(e) }));
+      g: group(e), bad: bgState(e) === 'failed', hay: [e.desc, e.cmd, e.task].join(' ').toLowerCase(), html: chip(e) }));
     this.paintStrip('bg', bar, t('bg.title'), items, [['run', 'live', 'bg.n_run'], ['done', 'done', 'bg.n_done'], ['other', 'done', 'bg.n_other']], '', force);
     bar.hidden = false;
     if (this.bgSel) this.paintBgHead();
@@ -2435,8 +2452,6 @@ class Pane {
     const open = force != null ? force : box.hidden;
     box.hidden = !open;
     this.q('[data-a="gallery"]').classList.toggle('on', open);
-    ui.galleryOpen = open;
-    saveUi();
     if (open) { this.renderGallery(); this.loadImages(); }
   }
   // asks the source for the session's images; `sig` makes an unchanged session cheap (see source.images)
@@ -3298,6 +3313,13 @@ function digestSentence(tools) {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
+// One open / closed choice per strip kind for every pane (ui.stripOpen); closed is one small count button
+function setStripOpen(kind, open) {
+  ui.stripOpen[kind] = open;
+  saveUi();
+  allPanes().forEach((p) => { if (kind === 'bg' && !open) p.closeBg(); p.renderHead(); });
+}
+
 // ---------- pane management ----------
 function layoutPanes() {
   const tb = tabs[curTab];
@@ -4149,6 +4171,103 @@ function stepWidth(d) {
   setContentWidth(WIDTH_ORDER[i]);
   toast(t('width.toast', { name: t(WIDTHS[WIDTH_ORDER[i]].label) }));
 }
+
+// =====================================================================
+// first-visit tips: four short popovers, each pointing at a place worth knowing about (restart them from Settings)
+// =====================================================================
+const TIP_STEPS = [
+  { k: 'sessions', el: () => sessList.querySelector('.sess:has(.dot.live)') || sessList.querySelector('.sess') },
+  { k: 'asking', el: () => $('sessFilters').querySelector('[data-qf="asking"]') || $('sessFilters').firstElementChild },
+  { k: 'agents', el: () => document.querySelector('.pgrid.cur .pagents .pa-fold') },
+  { k: 'settings', el: () => $('settingsBtn') },
+];
+const tips = { on: false, steps: [], i: 0, n: 0, box: null, prev: null, target: null, pending: false };
+const tipVisible = (el) => {
+  const r = el.getBoundingClientRect();
+  return r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth;
+};
+function tipPlace() {
+  const s = tips.steps[tips.i], el = s && s.el();
+  if (!el || !tipVisible(el)) return;
+  el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  const box = tips.box;
+  const pl = CCPreviewCore.tipPlacement({ rect: el.getBoundingClientRect(), pop: { w: box.offsetWidth, h: box.offsetHeight }, view: { w: innerWidth, h: innerHeight }, rtl: isRtl(), beside: !!el.closest('#side') });
+  box.dataset.side = pl.side;
+  box.style.left = pl.left + 'px';
+  box.style.top = pl.top + 'px';
+  box.style.setProperty('--arrow', pl.arrow + 'px');
+}
+// show the current step, skipping any whose element is not on screen right now
+function tipShow() {
+  if (tips.target) tips.target.classList.remove('tip-on');
+  for (; tips.i < tips.steps.length; tips.i++) {
+    const s = tips.steps[tips.i], el = s.el();
+    if (!el || !tipVisible(el)) continue;
+    const box = tips.box, last = tips.steps.slice(tips.i + 1).every((x) => { const e = x.el(); return !e || !tipVisible(e); });
+    box.querySelector('.tip-step').textContent = t('tips.step', { n: num(++tips.n), total: num(tips.steps.length) });
+    box.querySelector('.tip-text').textContent = t('tips.' + s.k);
+    box.querySelector('[data-tip="skip"]').textContent = t('tips.skip');
+    box.querySelector('[data-tip="next"]').textContent = t(last ? 'tips.done' : 'tips.next');
+    box.setAttribute('aria-label', t('tips.aria'));
+    box.hidden = false;
+    el.classList.add('tip-on');
+    tips.target = el;
+    tipPlace();
+    box.querySelector('[data-tip="next"]').focus({ preventScroll: true });
+    return;
+  }
+  endTips();
+}
+function endTips() {
+  if (!tips.on) return;
+  tips.on = false;
+  if (tips.target) tips.target.classList.remove('tip-on');
+  tips.target = null;
+  tips.box.hidden = true;
+  ui.tipsDone = true;
+  saveUi();
+  const prev = tips.prev;
+  tips.prev = null;
+  if (prev && prev.isConnected && prev.focus) prev.focus({ preventScroll: true }); // back where the keyboard was
+}
+function startTips(force) {
+  if (tips.on || (!force && (ui.tipsDone || ui.tab !== 'sessions'))) return;
+  const steps = TIP_STEPS.filter((s) => { const el = s.el(); return el && tipVisible(el); });
+  if (!steps.length) return;
+  if (!tips.box) {
+    const b = tips.box = document.createElement('div');
+    b.id = 'tip';
+    b.setAttribute('role', 'dialog');
+    b.hidden = true;
+    b.innerHTML = '<span class="tip-arrow"></span><div class="tip-step"></div><p class="tip-text"></p>' +
+      '<div class="tip-btns"><button class="btn" data-tip="skip"></button><button class="btn primary" data-tip="next"></button></div>';
+    b.addEventListener('click', (e) => {
+      const a = e.target.closest('[data-tip]');
+      if (!a) return;
+      if (a.dataset.tip === 'skip') endTips(); else { tips.i++; tipShow(); }
+    });
+    document.body.append(b);
+  }
+  Object.assign(tips, { on: true, steps, i: 0, n: 0, prev: document.activeElement });
+  tipShow();
+}
+// on its own, once: the first time the list has a session in it (not over a dialog, and only while the page is on screen)
+function maybeStartTips() {
+  if (ui.tipsDone || tips.on || tips.pending || ui.tab !== 'sessions' || document.visibilityState !== 'visible') return;
+  if (!(sess.list || []).some((p) => p.sessions.length) || !$('lightbox').hidden || !search.hidden || !$('settingsMenu').hidden) return;
+  tips.pending = true;
+  setTimeout(() => { tips.pending = false; startTips(false); }, 600);
+}
+window.addEventListener('resize', () => { if (tips.on) tipPlace(); });
+document.addEventListener('keydown', (e) => {
+  if (!tips.on) return;
+  if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); endTips(); }
+  else if (e.key === 'Tab') { // two buttons: keep the focus on them while the tip is up
+    const b = [...tips.box.querySelectorAll('button')], i = b.indexOf(document.activeElement);
+    e.preventDefault();
+    b[(i + (e.shiftKey ? -1 : 1) + b.length) % b.length].focus();
+  }
+}, true);
 
 // =====================================================================
 // keyboard

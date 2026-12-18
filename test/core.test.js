@@ -846,3 +846,48 @@ test('toolDigest: empty input', () => {
   assert.deepStrictEqual(core.toolDigest(undefined), []);
 });
 
+
+// ---------- first-visit tips: where the popover goes ----------
+const VIEW = { w: 1000, h: 700 };
+const POP = { w: 280, h: 120 };
+const box = (left, top, w, h) => ({ left, top, right: left + w, bottom: top + h });
+
+test('tipPlacement: below the target, centred, with the arrow under its middle', () => {
+  const p = core.tipPlacement({ rect: box(400, 100, 100, 30), pop: POP, view: VIEW });
+  assert.strictEqual(p.side, 'below');
+  assert.strictEqual(p.top, 130 + 12);
+  assert.strictEqual(p.left, 450 - 140);
+  assert.strictEqual(p.arrow, 140);
+});
+
+test('tipPlacement: above the target when there is no room below', () => {
+  const p = core.tipPlacement({ rect: box(400, 640, 100, 30), pop: POP, view: VIEW });
+  assert.strictEqual(p.side, 'above');
+  assert.strictEqual(p.top, 640 - 12 - 120);
+});
+
+test('tipPlacement: never leaves the window, and the arrow still points at the target', () => {
+  const p = core.tipPlacement({ rect: box(2, 100, 20, 20), pop: POP, view: VIEW });
+  assert.strictEqual(p.left, 8);
+  assert.strictEqual(p.arrow, 14); // clamped to the rounded corner, not off the edge
+  const q = core.tipPlacement({ rect: box(970, 100, 20, 20), pop: POP, view: VIEW });
+  assert.strictEqual(q.left, 1000 - 280 - 8);
+});
+
+test('tipPlacement beside: goes toward the main area (right in LTR, left in RTL)', () => {
+  const ltr = core.tipPlacement({ rect: box(20, 300, 200, 40), pop: POP, view: VIEW, beside: true });
+  assert.strictEqual(ltr.side, 'right');
+  assert.strictEqual(ltr.left, 220 + 12);
+  assert.strictEqual(ltr.top, 320 - 60);
+  assert.strictEqual(ltr.arrow, 60);
+  const rtl = core.tipPlacement({ rect: box(780, 300, 200, 40), pop: POP, view: VIEW, beside: true, rtl: true });
+  assert.strictEqual(rtl.side, 'left');
+  assert.strictEqual(rtl.left, 780 - 12 - 280);
+});
+
+test('tipPlacement beside: flips to the other side when the first has no room, and clamps vertically', () => {
+  const p = core.tipPlacement({ rect: box(800, 690, 150, 30), pop: POP, view: VIEW, beside: true });
+  assert.strictEqual(p.side, 'left');
+  assert.strictEqual(p.top, 700 - 120 - 8);
+  assert.ok(p.arrow <= 120 - 14);
+});
