@@ -1243,9 +1243,12 @@ function findSession(dir, id) {
   return null;
 }
 function agentsOpen(s) {
-  if (allPanes().some((p) => p.key && p.key.id === s.id && p.key.agent)) return true;
-  if (ui.openAgents.includes(s.id)) return true;
-  return s.agents.some((a) => isLive(a.mtime)) && !ui.closedAgents.includes(s.id);
+  return CCPreviewCore.agentsOpenState({
+    closed: ui.closedAgents.includes(s.id),
+    open: ui.openAgents.includes(s.id),
+    shownInPane: allPanes().some((p) => p.key && p.key.id === s.id && p.key.agent),
+    live: s.agents.some((a) => isLive(a.mtime)),
+  });
 }
 function liveCount() {
   const now = Date.now();

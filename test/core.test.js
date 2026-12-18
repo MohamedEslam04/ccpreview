@@ -963,3 +963,17 @@ test('emptyPicks: no list yet', () => {
   const r = core.emptyPicks(null, '', () => false);
   assert.deepStrictEqual([r.live, r.recent, r.found], [[], [], null]);
 });
+
+test('agentsOpenState: a list you closed stays closed, whatever is open in a pane or live', () => {
+  const st = (o) => core.agentsOpenState({ closed: false, open: false, shownInPane: false, live: false, ...o });
+  assert.strictEqual(st({ closed: true, shownInPane: true, live: true }), false);
+  assert.strictEqual(st({ closed: true, live: true }), false);
+});
+
+test('agentsOpenState: opened by you, a subagent open in a pane, or a live subagent keeps it open; otherwise closed', () => {
+  const st = (o) => core.agentsOpenState({ closed: false, open: false, shownInPane: false, live: false, ...o });
+  assert.strictEqual(st({ open: true }), true);
+  assert.strictEqual(st({ shownInPane: true }), true);
+  assert.strictEqual(st({ live: true }), true);
+  assert.strictEqual(st({}), false);
+});

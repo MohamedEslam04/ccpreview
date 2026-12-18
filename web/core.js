@@ -700,9 +700,15 @@
     return { found: null, live: hot, recent: rows.filter((r) => !hot.includes(r)).slice(0, n) };
   }
 
+  // Is a session's subagent list open in the sidebar? What you closed stays closed; what you opened, a subagent shown in a pane, or a live subagent keeps it open.
+  function agentsOpenState({ closed, open, shownInPane, live }) {
+    if (closed) return false;
+    return !!(open || shownInPane || live);
+  }
+
   return {
     PER_PROJECT, EDGE_BYTES, META_CONCURRENCY, META_V, convert, toolEvent, toolSummary, textOf, cleanPrompt, stripReminders,
     updateMeta, listSessions, cmdPaths, locateTasks, openBg, bgRunning, exitedText, BG_STALE, parsePending, parseUsage, edgeLines, mapLimit, packMeta, unpackMeta, splitLines, safeDir, safeId, basename, pendingInTranscript, textDir, preDirs,
-    imageState, scanImages, mergeImages, crc32, zipStore, plainText, toolKind, toolDigest, tipPlacement, pushClosed, tabStep, tabsToClose, tabLabel, emptyPicks,
+    imageState, scanImages, mergeImages, crc32, zipStore, plainText, toolKind, toolDigest, tipPlacement, pushClosed, tabStep, tabsToClose, tabLabel, emptyPicks, agentsOpenState,
   };
 });
