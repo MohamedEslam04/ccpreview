@@ -1103,3 +1103,48 @@ test('oldestTab: the tab used longest ago, never the current one', () => {
   assert.strictEqual(core.oldestTab([5, 10, 20], 0), 1); // the oldest is the current one: the next oldest goes
   assert.strictEqual(core.oldestTab([5], 0), -1);
 });
+
+// ---------- sidebar: subagent order, how many to show, short time ----------
+test('orderAgents: running first (newest first), then the rest newest first; the input is not changed', () => {
+  const list = [
+    { id: 'a', mtime: 10, run: false }, { id: 'b', mtime: 50, run: false },
+    { id: 'c', mtime: 20, run: true }, { id: 'd', mtime: 40, run: true },
+  ];
+  const copy = JSON.parse(JSON.stringify(list));
+  assert.deepStrictEqual(core.orderAgents(list, (a) => a.run).map((a) => a.id), ['d', 'c', 'b', 'a']);
+  assert.deepStrictEqual(list, copy);
+});
+
+test('visibleAgents: running are always shown, at most 5 of the rest, until you expand', () => {
+  const mk = (n, run, base) => Array.from({ length: n }, (_, i) => ({ id: `${run ? 'r' : 'x'}${i}`, mtime: base - i, run }));
+  const ordered = core.orderAgents([...mk(2, true, 1000), ...mk(10, false, 500)], (a) => a.run);
+  const folded = core.visibleAgents(ordered, (a) => a.run, false);
+  assert.strictEqual(folded.rows.length, 7); // 2 running + 5
+  assert.strictEqual(folded.rows.filter((a) => a.run).length, 2);
+  assert.strictEqual(folded.hidden, 5);
+  assert.strictEqual(folded.can, true);
+  const open = core.visibleAgents(ordered, (a) => a.run, true);
+  assert.strictEqual(open.rows.length, 12);
+  assert.strictEqual(open.hidden, 0);
+  assert.strictEqual(open.can, true); // "show fewer" is possible
+});
+
+test('visibleAgents: a short list has no button; exactly 5 not running is not cut', () => {
+  const six = Array.from({ length: 5 }, (_, i) => ({ id: String(i), mtime: i, run: false }));
+  const r = core.visibleAgents(six, (a) => a.run, false);
+  assert.deepStrictEqual([r.rows.length, r.hidden, r.can], [5, 0, false]);
+  const seven = Array.from({ length: 6 }, (_, i) => ({ id: String(i), mtime: i, run: false }));
+  const r2 = core.visibleAgents(seven, (a) => a.run, false);
+  assert.deepStrictEqual([r2.rows.length, r2.hidden, r2.can], [5, 1, true]);
+});
+
+test('shortAgo: now, minutes, hours, days', () => {
+  const now = 1e12;
+  assert.deepStrictEqual(core.shortAgo(now - 20e3, now), { u: 'now', n: 0 });
+  assert.deepStrictEqual(core.shortAgo(now + 5e3, now), { u: 'now', n: 0 }); // a clock a little ahead
+  assert.deepStrictEqual(core.shortAgo(now - 33 * 60e3, now), { u: 'm', n: 33 });
+  assert.deepStrictEqual(core.shortAgo(now - 59 * 60e3 - 59e3, now), { u: 'm', n: 59 });
+  assert.deepStrictEqual(core.shortAgo(now - 3600e3, now), { u: 'h', n: 1 });
+  assert.deepStrictEqual(core.shortAgo(now - 5 * 3600e3, now), { u: 'h', n: 5 });
+  assert.deepStrictEqual(core.shortAgo(now - 3 * 864e5, now), { u: 'd', n: 3 });
+});

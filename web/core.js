@@ -706,6 +706,29 @@
     return !!(open || shownInPane || live);
   }
 
+  // ---------- sidebar: subagent rows ----------
+  // Running subagents first (newest first), then the rest, newest first. Returns a new list.
+  function orderAgents(agents, isRunning) {
+    return [...agents].sort((a, b) => (isRunning(b) - isRunning(a)) || (b.mtime - a.mtime));
+  }
+  // Which of the ordered subagents to draw: every running one, and at most `max` of the others until the list is expanded.
+  // can = there is something to fold or unfold (a "Show all" / "Show fewer" button); hidden = how many are left out now.
+  function visibleAgents(ordered, isRunning, expanded, max = 5) {
+    const idle = ordered.filter((a) => !isRunning(a)).length;
+    const can = idle > max;
+    if (expanded || !can) return { rows: ordered, hidden: 0, can };
+    let n = 0;
+    return { rows: ordered.filter((a) => isRunning(a) || ++n <= max), hidden: idle - max, can };
+  }
+  // "33m", "5h", "3d": the unit and the number, so each language writes it its own way. A clock a little ahead counts as now.
+  function shortAgo(ms, now = Date.now()) {
+    const s = (now - ms) / 1000;
+    if (s < 60) return { u: 'now', n: 0 };
+    if (s < 3600) return { u: 'm', n: Math.floor(s / 60) };
+    if (s < 86400) return { u: 'h', n: Math.floor(s / 3600) };
+    return { u: 'd', n: Math.floor(s / 86400) };
+  }
+
   // ---------- quick switcher, sidebar keyboard, shortcuts sheet ----------
   // For matching: lower case, no Arabic vowel marks or tatweel, one alef and one ya, so "اصلاح" finds "إصلاح".
   function norm(s) {
@@ -787,7 +810,7 @@
   return {
     PER_PROJECT, EDGE_BYTES, META_CONCURRENCY, META_V, convert, toolEvent, toolSummary, textOf, cleanPrompt, stripReminders,
     updateMeta, listSessions, cmdPaths, locateTasks, openBg, bgRunning, exitedText, BG_STALE, parsePending, parseUsage, edgeLines, mapLimit, packMeta, unpackMeta, splitLines, safeDir, safeId, basename, pendingInTranscript, textDir, preDirs,
-    imageState, scanImages, mergeImages, crc32, zipStore, plainText, toolKind, toolDigest, tipPlacement, pushClosed, tabStep, tabsToClose, tabLabel, emptyPicks, agentsOpenState,
+    imageState, scanImages, mergeImages, crc32, zipStore, plainText, toolKind, toolDigest, tipPlacement, pushClosed, tabStep, tabsToClose, tabLabel, emptyPicks, agentsOpenState, orderAgents, visibleAgents, shortAgo,
     openDecision, oldestTab, norm, switcherRank, moveIndex, stepIndex, treeKey, filterShortcuts,
   };
 });

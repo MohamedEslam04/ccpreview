@@ -132,7 +132,7 @@ const ICON = {
 };
 
 let state = { pages: [{ html: '', name: '' }], cur: 0 };
-let ui = { tab: 'sessions', sess: null, panes: [], activePane: 0, sidew: DEFAULT_W, collapsed: false, theme: 'auto', shut: [], edScroll: {}, viewScroll: {}, openAgents: [], closedAgents: [], contentW: 'md', stripOpen: {}, tipsDone: false };
+let ui = { tab: 'sessions', sess: null, panes: [], activePane: 0, sidew: DEFAULT_W, collapsed: false, theme: 'auto', shut: [], edScroll: {}, viewScroll: {}, openAgents: [], closedAgents: [], allAgents: [], contentW: 'md', stripOpen: {}, tipsDone: false };
 
 // =====================================================================
 // helpers
@@ -378,6 +378,7 @@ function loadUi() {
   if (!Array.isArray(ui.shut)) ui.shut = [];
   if (!Array.isArray(ui.openAgents)) ui.openAgents = [];
   if (!Array.isArray(ui.closedAgents)) ui.closedAgents = [];
+  if (!Array.isArray(ui.allAgents)) ui.allAgents = []; // sessions whose subagent list shows every subagent, not just the latest few
   if (!WIDTHS[ui.contentW]) ui.contentW = 'md';
   if (!ui.stripOpen || typeof ui.stripOpen !== 'object') ui.stripOpen = {};
   if (!Array.isArray(ui.panes)) ui.panes = [];
@@ -1334,6 +1335,8 @@ const isLive = (ms) => Date.now() - ms < 90e3;
 // running (not finished and active in the last 30 min; "live" when it wrote something in the last 90s, otherwise
 // busy in a long command), or stopped.
 const agentState = (x) => (x.finished ? (x.bgRunning ? 'bgrun' : 'done') : isLive(x.mtime) ? 'live' : Date.now() - x.mtime < 30 * 60e3 ? 'busy' : 'stopped');
+// the ones the sidebar always shows and sorts first: writing now, or busy in a long command (or with background commands still running)
+const agentRunning = (x) => ['live', 'busy', 'bgrun'].includes(agentState(x));
 const keyOf = (k) => (k ? `${k.dir}/${k.id}${k.agent ? '/' + k.agent : ''}` : '');
 const shown = (dir, id, agent) => allPanes().some((p) => p.key && p.key.dir === dir && p.key.id === id && (p.key.agent || '') === (agent || ''));
 function findSession(dir, id) {
@@ -1455,21 +1458,22 @@ function timeBuckets() {
 }
 function renderGroupBtn() {
   const time = ui.groupBy === 'time';
-  const b = $('groupBy');
-  b.innerHTML = time
-    ? '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>'
-    : '<svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
-  b.title = t(time ? 'group.by_time_tip' : 'group.by_project_tip');
-  b.classList.toggle('on', time);
+  $('groupBy').querySelectorAll('[data-g]').forEach((b) => {
+    const on = (b.dataset.g === 'time') === time;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
 }
-$('groupBy').onclick = () => {
-  ui.groupBy = ui.groupBy === 'time' ? 'project' : 'time';
+$('groupBy').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-g]');
+  if (!b || b.dataset.g === (ui.groupBy === 'time' ? 'time' : 'project')) return;
+  ui.groupBy = b.dataset.g;
   saveUi();
   renderGroupBtn();
   toast(t(ui.groupBy === 'time' ? 'group.toast_time' : 'group.toast_project'));
   if (ui.groupBy === 'time' && !dateActive()) { sess.list = null; renderSessions(); }
   loadSessions();
-};
+});
 
 // A colored initial per project (hue from the name) so groups are easy to tell apart at a glance.
 function hueOf(str) { let h = 0; for (const c of str) h = (h * 31 + c.codePointAt(0)) >>> 0; return h % 360; }
@@ -1507,21 +1511,27 @@ function sessRow(p, s, now, withProject) {
   if (agents.length) {
     const open = agentsOpen(s);
     const liveA = agents.filter((a) => isLive(a.mtime)).length;
-    html += `<button class="agents-toggle${open ? ' open' : ''}" tabindex="-1" data-sid="${esc(s.id)}" data-open="${open ? 1 : 0}">${ICON.chev}` +
+    html += `<button class="agents-toggle${open ? ' open' : ''}" tabindex="-1" aria-expanded="${open}" data-sid="${esc(s.id)}" data-open="${open ? 1 : 0}">${ICON.chev}` +
       `<span>${tn('agents.count', agents.length)}</span>` +
       (liveA ? `<span class="live-badge">${t('agents.live', { n: liveA })}</span>` : '') + '</button>';
     if (open) {
-      html += '<div class="agents">' + agents.map((a) => {
+      // running ones first, then the newest; a long list shows the latest few until you ask for all (one open in a pane stays visible)
+      const all = (ui.allAgents || []).includes(s.id);
+      const view = CCPreviewCore.visibleAgents(CCPreviewCore.orderAgents(agents, agentRunning), (a) => agentRunning(a) || shown(p.dir, s.id, a.id), all);
+      html += '<div class="agents">' + view.rows.map((a) => {
         const al = isLive(a.mtime);
         const aon = shown(p.dir, s.id, a.id);
         const aact = aon && act && act.dir === p.dir && act.id === s.id && act.agent === a.id;
         const name = a.description || 'subagent';
-        const meta = [a.type, a.model, al ? t('state.live_agent') : a.finished ? t('agents.finished_ago', { ago: ago(a.mtime) }) : ago(a.mtime),
-          a.bgRunning && tn('agents.bg_left', a.bgRunning, { n: num(a.bgRunning) })].filter(Boolean).join(' · ');
-        return `<div class="sess agent${aon ? ' on' : ''}${aact ? ' act' : ''}" role="button" tabindex="-1"${aact ? ' aria-current="true"' : ''} data-dir="${esc(p.dir)}" data-id="${esc(s.id)}" data-agent="${esc(a.id)}" title="${esc(name + (aon && !aact ? '\n' + t('sess.is_open') : ''))}">` +
-          `<span class="dot${al ? ' live' : ''}"></span><div class="st"><div class="stt" dir="${textDir(name)}">${esc(name)}</div>` +
-          `<div class="sm${al ? ' live' : ''}">${esc(meta)}</div></div><span class="row-acts">${splitBtn}</span></div>`;
-      }).join('') + '</div>';
+        const full = al ? t('state.live_agent') : a.finished ? t('agents.finished_ago', { ago: ago(a.mtime) }) : ago(a.mtime);
+        // the row is one line: title, state dot, short time; the type, the model and the full time live in the tooltip
+        const meta = [a.type, a.model, full, a.bgRunning && tn('agents.bg_left', a.bgRunning, { n: num(a.bgRunning) })].filter(Boolean).join(' · ');
+        const sa = CCPreviewCore.shortAgo(a.mtime);
+        return `<div class="sess agent${aon ? ' on' : ''}${aact ? ' act' : ''}" role="button" tabindex="-1"${aact ? ' aria-current="true"' : ''} data-dir="${esc(p.dir)}" data-id="${esc(s.id)}" data-agent="${esc(a.id)}" title="${esc(name + '\n' + meta + (aon && !aact ? '\n' + t('sess.is_open') : ''))}">` +
+          `<span class="dot${al ? ' live' : ''}"></span><div class="stt" dir="${textDir(name)}">${esc(name)}</div>` +
+          `<span class="a-ago${al ? ' live' : ''}" dir="auto">${esc(t('ago.s_' + sa.u, { n: num(sa.n) }))}</span><span class="row-acts">${splitBtn}</span></div>`;
+      }).join('') +
+        (view.can ? `<button class="agents-more" tabindex="-1" data-more-agents="${esc(s.id)}">${all ? t('agents.show_fewer') : t('agents.show_all', { n: num(agents.length) })}</button>` : '') + '</div>';
     }
   }
   return html;
@@ -1593,11 +1603,15 @@ function renderSessions() {
     });
   }
   const emptyMsg = ['live', 'asking', 'open', 'pinned'].includes(qk) ? t('sessions.empty.' + qk) : '';
-  html = html || `<div class="empty">${f ? t('sessions.empty.name') : emptyMsg || (dateActive() ? t('sessions.empty.period') : t('sessions.empty.none'))}</div>`;
+  if (!html && filtering) { // filters, search or dates left nothing: say so and offer the way back
+    const why = f ? t('sessions.empty.name') : emptyMsg || t('sessions.empty.period');
+    html = `<div class="empty no-match"><strong>${t('sessions.nomatch')}</strong><p>${why}</p><button class="btn" data-clear-filters>${t('sessions.clear_filters')}</button></div>`;
+  }
+  html = html || `<div class="empty">${t('sessions.empty.none')}</div>`;
   if (html !== sessList._html) { // the list refreshes every few seconds: leave it alone when nothing changed, so focus and a screen reader are not disturbed
     sessList._html = html;
     const scroll = sessList.scrollTop;
-    const keep = sessList.contains(document.activeElement) && navKey(document.activeElement.closest('.sess,.proj-name'));
+    const keep = sessList.contains(document.activeElement) && navKey(document.activeElement.closest(NAV));
     sessList.innerHTML = html;
     sessList.scrollTop = scroll;
     syncRoving();
@@ -1619,10 +1633,10 @@ function updateFoldBtn() {
   const dirs = allDirs();
   const allShut = dirs.length && dirs.every((d) => ui.shut.includes(d));
   const b = $('foldAll');
-  b.innerHTML = allShut
+  b.innerHTML = (allShut
     ? '<svg viewBox="0 0 24 24"><path d="M7 15l5 5 5-5M7 9l5-5 5 5"/></svg>'
-    : '<svg viewBox="0 0 24 24"><path d="M7 20l5-5 5 5M7 4l5 5 5-5"/></svg>';
-  b.title = t(allShut ? 'sessions.unfold' : 'sessions.fold');
+    : '<svg viewBox="0 0 24 24"><path d="M7 20l5-5 5 5M7 4l5 5 5-5"/></svg>') + `<span>${t(allShut ? 'sessions.unfold_short' : 'sessions.fold_short')}</span>`;
+  b.title = b.ariaLabel = t(allShut ? 'sessions.unfold' : 'sessions.fold');
   b.dataset.mode = allShut ? 'open' : 'shut';
 }
 $('foldAll').onclick = () => {
@@ -1757,6 +1771,20 @@ function setAgentsOpen(sid, open) {
   saveUi();
   renderSessions();
 }
+function setAllAgents(sid, all) {
+  ui.allAgents = ui.allAgents.filter((x) => x !== sid);
+  if (all) ui.allAgents.push(sid);
+  saveUi();
+  renderSessions();
+}
+// "No sessions match": quick filter back to All, no text, no dates, and the keyboard lands on the list
+function clearFilters() {
+  ui.sessFilter = 'all';
+  $('sessFilter').value = '';
+  saveUi();
+  setDate({ k: 'any', from: '', to: '' });
+  (navItems()[0] || sessList).focus({ preventScroll: true });
+}
 sessList.addEventListener('click', (e) => {
   if (e.target.closest('[data-start]')) return startServer();
   if (e.target.closest('[data-pick]')) return connectFolder(false);
@@ -1776,6 +1804,9 @@ sessList.addEventListener('click', (e) => {
   }
   const at = e.target.closest('.agents-toggle');
   if (at) { setAgentsOpen(at.dataset.sid, at.dataset.open !== '1'); return; }
+  const am = e.target.closest('[data-more-agents]');
+  if (am) { setAllAgents(am.dataset.moreAgents, !ui.allAgents.includes(am.dataset.moreAgents)); return; }
+  if (e.target.closest('[data-clear-filters]')) return clearFilters();
   const s = e.target.closest('.sess');
   if (!s) return;
   if (e.target.closest('[data-tab]')) openIn(sessTarget(s)); // the row's tab button is a plain click, kept as a visible affordance
@@ -1791,8 +1822,9 @@ sessList.addEventListener('auxclick', (e) => { // middle click = new tab, like S
 // One tab stop for the whole list (roving tabindex): Tab goes to the current row, Up / Down walk the visible rows and project
 // headers, Enter opens (Shift = new tab, Ctrl = beside), Right / Left open and close a project or a subagent list.
 const sessKeyOf = (el) => `${el.dataset.dir}/${el.dataset.id}${el.dataset.agent ? '/' + el.dataset.agent : ''}`;
-const navKey = (el) => (el ? (el.matches('.sess') ? 's:' + sessKeyOf(el) : 'h:' + el.parentElement.dataset.dir) : '');
-const navItems = () => [...sessList.querySelectorAll('.proj-name:not(.static), .sess')].filter((el) => !el.closest('.proj.shut') || el.matches('.proj-name'));
+const NAV = '.proj-name:not(.static), .sess, .agents-toggle, .agents-more'; // what the arrow keys walk through
+const navKey = (el) => (!el ? '' : el.matches('.sess') ? 's:' + sessKeyOf(el) : el.matches('.agents-toggle') ? 't:' + el.dataset.sid : el.matches('.agents-more') ? 'm:' + el.dataset.moreAgents : 'h:' + el.parentElement.dataset.dir);
+const navItems = () => [...sessList.querySelectorAll(NAV)].filter((el) => !el.closest('.proj.shut') || el.matches('.proj-name'));
 const sessRows = () => navItems().filter((el) => el.matches('.sess')); // the sessions and subagents you can see, in sidebar order
 let rove = ''; // the row that holds the tab stop
 let revealedKey = ''; // the session whose row the sidebar last scrolled to
@@ -1805,11 +1837,11 @@ function syncRoving() {
   items.forEach((x) => x.setAttribute('tabindex', x === cur ? '0' : '-1'));
 }
 sessList.addEventListener('focusin', (e) => {
-  if (e.target.matches && e.target.matches('.sess,.proj-name')) { rove = navKey(e.target); syncRoving(); }
+  if (e.target.matches && e.target.matches(NAV)) { rove = navKey(e.target); syncRoving(); }
 });
 sessList.addEventListener('keydown', (e) => {
   const el = e.target;
-  if (!el.matches || !el.matches('.sess,.proj-name') || e.altKey || e.metaKey) return;
+  if (!el.matches || !el.matches(NAV) || e.altKey || e.metaKey) return;
   const items = navItems(), i = items.indexOf(el), plain = !e.ctrlKey && !e.shiftKey;
   const go = (n) => { if (items[n]) items[n].focus(); };
   const mv = CCPreviewCore.moveIndex(items.length, i, e.key);
@@ -1823,7 +1855,16 @@ sessList.addEventListener('keydown', (e) => {
   if (!tk) return;
   const expand = tk === 'expand';
   const parentHead = () => items.slice(0, i).reverse().find((x) => x.matches('.proj-name'));
-  if (el.matches('.proj-name')) { // a project: open it, or step into it; close it
+  if (el.matches('.agents-toggle')) { // the subagent line: open it, or step into it; close it, or step back to its session
+    const open = el.dataset.open === '1';
+    if (expand && !open) setAgentsOpen(el.dataset.sid, true);
+    else if (expand) go(i + 1);
+    else if (open) setAgentsOpen(el.dataset.sid, false);
+    else go(i - 1);
+  } else if (el.matches('.agents-more')) { // Show all / fewer: Left goes back to the subagent line
+    if (expand) return;
+    go(items.findIndex((x) => x.matches('.agents-toggle') && x.dataset.sid === el.dataset.moreAgents));
+  } else if (el.matches('.proj-name')) { // a project: open it, or step into it; close it
     const shut = el.parentElement.classList.contains('shut');
     if (expand && shut) setGroupShut(el, false);
     else if (expand) go(i + 1);
@@ -3713,7 +3754,7 @@ document.addEventListener('dragend', () => {
 // A plain mouse wheel over a strip that only scrolls sideways (the subagent chips, the tab bar) scrolls it
 // sideways, so Shift is not needed. A strip with nothing to scroll leaves the wheel to the page.
 document.addEventListener('wheel', (e) => {
-  const strip = e.target.closest && e.target.closest('.pagents, .pbg, #tabbar');
+  const strip = e.target.closest && e.target.closest('.pagents, .pbg, #tabbar, #sessFilters');
   if (!strip || e.ctrlKey || Math.abs(e.deltaX) > Math.abs(e.deltaY) || strip.scrollWidth <= strip.clientWidth) return;
   const rtl = getComputedStyle(strip).direction === 'rtl';
   const d = (e.deltaMode === 1 ? e.deltaY * 32 : e.deltaY) * (rtl ? -1 : 1); // in RTL the end of the strip is at scrollLeft <= 0
