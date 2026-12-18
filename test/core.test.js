@@ -798,3 +798,20 @@ test('zipStore: a valid stored archive (checked by unzip when available)', () =>
     assert.strictEqual(out, '001_you.png:010203|صورة.txt:' + Buffer.from('hello').toString('hex'));
   } finally { require('fs').rmSync(f, { force: true }); }
 });
+
+test('plainText: markdown becomes a short plain sentence', () => {
+  const md = '## Done\n\nI **fixed** the `parse()` bug in [the loader](http://x.io) and added _tests_.\n\n- one\n- two\n\n```js\nconst a = 1;\n```\n\n> quoted | cell';
+  assert.strictEqual(core.plainText(md), 'Done I fixed the parse() bug in the loader and added tests. one two const a = 1; quoted cell');
+});
+
+test('plainText: cuts at the limit on a word boundary with an ellipsis', () => {
+  const out = core.plainText('alpha beta gamma delta epsilon', 14);
+  assert.strictEqual(out, 'alpha beta…');
+  assert.strictEqual(core.plainText('short', 14), 'short');
+});
+
+test('plainText: Arabic text and empty input', () => {
+  assert.strictEqual(core.plainText('**خلّصت** التعديل في `app.js`'), 'خلّصت التعديل في app.js');
+  assert.strictEqual(core.plainText(''), '');
+  assert.strictEqual(core.plainText(undefined), '');
+});

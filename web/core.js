@@ -599,9 +599,31 @@
     return lines.map((l) => (AR_LETTER.test(l) || !/[A-Za-z]/.test(l) ? 'rtl' : 'ltr'));
   };
 
+  // Markdown -> one plain line of at most max chars (cut on a word boundary), for the summary card.
+  function plainText(md, max = 200) {
+    let s = String(md == null ? '' : md)
+      .replace(/^\s*```.*$/gm, ' ')
+      .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/`([^`]*)`/g, '$1')
+      .replace(/\*{1,3}(?=\S)([^*\n]*?\S)\*{1,3}/g, '$1')
+      .replace(/(^|[\s(])_{1,2}([^_\n]+?)_{1,2}(?=[\s).,;:!?]|$)/g, '$1$2')
+      .replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+[.)])\s+/gm, '')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/[|]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (s.length > max) {
+      const cut = s.slice(0, max);
+      const sp = cut.lastIndexOf(' ');
+      s = (sp > max / 2 ? cut.slice(0, sp) : cut).trimEnd() + '\u2026';
+    }
+    return s;
+  }
+
   return {
     PER_PROJECT, EDGE_BYTES, META_CONCURRENCY, META_V, convert, toolEvent, toolSummary, textOf, cleanPrompt, stripReminders,
     updateMeta, listSessions, cmdPaths, locateTasks, openBg, bgRunning, exitedText, BG_STALE, parsePending, parseUsage, edgeLines, mapLimit, packMeta, unpackMeta, splitLines, safeDir, safeId, basename, pendingInTranscript, textDir, preDirs,
-    imageState, scanImages, mergeImages, crc32, zipStore,
+    imageState, scanImages, mergeImages, crc32, zipStore, plainText,
   };
 });

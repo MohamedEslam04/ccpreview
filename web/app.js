@@ -951,6 +951,17 @@ function switchLang() {
   setTab(ui.tab);
 }
 
+// The summary card at the top of every pane: one switch for all sessions (the card's x, or the settings menu).
+function setCard(on) {
+  ui.hideCard = !on;
+  saveUi();
+  allPanes().forEach((p) => p.renderCard());
+  renderSettings();
+}
+document.addEventListener('pointerdown', (e) => {
+  allPanes().forEach((p) => { if (p.cardFilesOpen && !e.target.closest('.psumcard')) { p.cardFilesOpen = false; p.renderCard(); } });
+}, true);
+
 function setCollapsed(v) {
   ui.collapsed = v;
   document.body.classList.toggle('collapsed', v);
@@ -977,6 +988,7 @@ function settingsItems() {
     value: t(perm === 'unsupported' ? 'settings.unsupported' : perm === 'denied' ? 'settings.blocked' : on ? 'settings.on' : 'settings.off') });
   items.push({ k: 'lang', icon: ICON.globe, label: t('settings.lang'), value: t('lang.name'), keep: true, run: switchLang });
   items.push({ k: 'theme', icon: ICON[{ auto: 'auto', light: 'sun', dark: 'moon' }[ui.theme]], label: t('settings.theme'), value: themeValue, keep: true, run: cycleTheme });
+  items.push({ k: 'card', icon: ICON.page, label: t('settings.card'), on: !ui.hideCard, keep: true, run: () => setCard(!!ui.hideCard), value: t(ui.hideCard ? 'settings.off' : 'settings.on') });
   items.push({ k: 'hide', icon: ICON.sidebar, label: t('settings.hide'), hint: 'Ctrl+\\', run: () => setCollapsed(true) });
   return items;
 }
@@ -1198,6 +1210,10 @@ function connectHtml() {
 }
 
 const isLive = (ms) => Date.now() - ms < 90e3;
+// Each subagent is: done (its meta says finished), bgrun (finished its turn but left background commands running),
+// running (not finished and active in the last 30 min; "live" when it wrote something in the last 90s, otherwise
+// busy in a long command), or stopped.
+const agentState = (x) => (x.finished ? (x.bgRunning ? 'bgrun' : 'done') : isLive(x.mtime) ? 'live' : Date.now() - x.mtime < 30 * 60e3 ? 'busy' : 'stopped');
 const keyOf = (k) => (k ? `${k.dir}/${k.id}${k.agent ? '/' + k.agent : ''}` : '');
 const shown = (dir, id, agent) => allPanes().some((p) => p.key && p.key.dir === dir && p.key.id === id && (p.key.agent || '') === (agent || ''));
 function findSession(dir, id) {
@@ -1750,6 +1766,7 @@ class Pane {
       `<button class="icon-btn" data-a="width" data-i18n-title="pane.width_tip"><svg viewBox="0 0 24 24"><path d="M3 12h18M7 8l-4 4 4 4M17 8l4 4-4 4"/></svg></button>` +
       `<button class="icon-btn" data-a="split" data-i18n-title="pane.split_tip">${SPLIT_ICON}</button>` +
       `<button class="icon-btn" data-a="close" data-i18n-title="pane.close_tip">${ICON.x}</button></header>` +
+      '<div class="psumcard" hidden></div>' +
       '<div class="pagents" hidden></div>' +
       '<div class="pbg" hidden></div><div class="pbg-view" hidden></div>' +
       '<div class="pinfo" hidden></div>' +
@@ -1789,6 +1806,7 @@ class Pane {
     this.q('.phead').addEventListener('click', (e) => this.onHead(e));
     this.q('.pagents').addEventListener('click', (e) => this.onAgents(e));
     this.q('.pinfo').addEventListener('click', (e) => this.onInfoClick(e));
+    this.q('.psumcard').addEventListener('click', (e) => this.onCardClick(e));
     this.q('.pbg').addEventListener('click', (e) => this.onBg(e));
     this.q('.pagents').addEventListener('input', (e) => this.onStripInput('agents', e, () => this.renderHead()));
     this.q('.pbg').addEventListener('input', (e) => this.onStripInput('bg', e, () => this.renderBg(true)));
@@ -2018,6 +2036,10 @@ class Pane {
     this.todos = null;
     this.plan = null;
     this.renderPin();
+    this.lastText = null; // { el, text }: Claude's last reply, for the summary card
+    this.loaded = false;
+    this.cardFilesOpen = false;
+    this.renderCard();
     this.cur = -1;
     if (this.hits && this.hits.length) { this.hits = []; this.hitIndex = -1; this.lastSig = null; paintHighlights(); }
     if (this.rail) { this.q('.rail-list').innerHTML = ''; this.q('.rail-count').textContent = ''; }
@@ -2115,15 +2137,13 @@ class Pane {
       if (!this.title) { this.title = s.title; this.q('.ptitle').textContent = this.title; }
     }
     this.renderSummary();
+    this.renderCard();
     this.renderInfo();
     this.renderBg(true);
     // subagents of this session, live ones first: click to open here, Ctrl+click for a new pane
     const agents = (s.agents || []).slice().sort((x, y) => (isLive(y.mtime) - isLive(x.mtime)) || (y.born - x.born));
     if (!agents.length) { bar.hidden = true; return; }
-    // Each subagent is: done (its meta says finished), bgrun (finished its turn but left background commands running),
-    // running (not finished and active in the last 30 min; "live" when it wrote something in the last 90s, otherwise
-    // busy in a long command), or stopped.
-    const stateOf = (x) => (x.finished ? (x.bgRunning ? 'bgrun' : 'done') : isLive(x.mtime) ? 'live' : Date.now() - x.mtime < 30 * 60e3 ? 'busy' : 'stopped');
+    const stateOf = agentState;
     const isRunning = (x) => ['live', 'busy', 'bgrun'].includes(stateOf(x));
     const liveN = agents.filter(isRunning).length;
     const doneN = agents.filter((x) => stateOf(x) === 'done').length;
@@ -2554,7 +2574,7 @@ class Pane {
   }
   scheduleInfo() {
     if (this.infoT) return;
-    this.infoT = setTimeout(() => { this.infoT = null; this.renderInfo(); this.renderSummary(); this.renderBg(); }, 400);
+    this.infoT = setTimeout(() => { this.infoT = null; this.renderInfo(); this.renderSummary(); this.renderCard(); this.renderBg(); }, 400);
   }
   renderSummary() {
     // compact "model · duration · tokens" next to the title
@@ -2589,14 +2609,59 @@ class Pane {
     const c = e.target.closest('[data-copy]');
     if (c) { copyText(c.dataset.copy).then((ok) => toast(t(ok ? 'info.copied' : 'copy.failed'))); return; }
     const f = e.target.closest('[data-file]');
-    if (f) {
-      // jump to the last edit of that file and open it
-      const edits = [...this.body.querySelectorAll('details.tool')].filter((d) => d.dataset.file === f.dataset.file);
-      const last = edits[edits.length - 1];
-      if (!last) return;
-      for (let d = last; d; d = d.parentElement.closest('details')) d.open = true;
-      this.jumpTo(last);
-    }
+    if (f) this.jumpToFile(f.dataset.file);
+  }
+  // jump to the last edit of that file and open it
+  jumpToFile(file) {
+    const edits = [...this.body.querySelectorAll('details.tool')].filter((d) => d.dataset.file === file);
+    const last = edits[edits.length - 1];
+    if (!last) return;
+    for (let d = last; d; d = d.parentElement.closest('details')) d.open = true;
+    this.jumpTo(last);
+  }
+
+  // ---------- summary card: status, duration, changed files and Claude's last reply, at the top of the pane ----------
+  // Everything comes from what the pane already tracks: stats (trackStats), waiting (renderWait), the sidebar's session / subagent state.
+  cardStatus() {
+    const f = this.key && findSession(this.key.dir, this.key.id);
+    const a = f && this.key.agent ? (f.s.agents || []).find((x) => x.id === this.key.agent) : null;
+    const askCard = Object.values(this.tools || {}).some((el) => el.classList.contains('ask-card') && el.classList.contains('pending'));
+    if (!a && ((f && f.s.state === 'asking') || askCard || !this.q('.pwait').hidden)) return 'asking';
+    if (a) { const st = agentState(a); return st === 'done' ? 'done' : st === 'stopped' ? 'stopped' : 'live'; }
+    if (!f) return 'done';
+    if (isLive(f.s.mtime)) return 'live';
+    // mid-turn but quiet: a long command (like a running subagent), unless it went quiet for over 30 minutes
+    return f.s.state === 'working' ? (Date.now() - f.s.mtime < 30 * 60e3 ? 'live' : 'stopped') : 'done';
+  }
+  renderCard() {
+    const box = this.q('.psumcard');
+    const st = this.stats;
+    if (!box) return;
+    if (!this.key || !this.loaded || ui.hideCard) { box.hidden = true; return; }
+    const status = this.cardStatus();
+    const dur = st.first && st.last > st.first ? fmtDur(st.last - st.first) : '';
+    const nFiles = st.files.size;
+    const reply = this.lastText ? this.lastText.text : '';
+    box.hidden = false;
+    box.innerHTML = `<div class="sc-row"><span class="sc-st ${status}"><i></i>${esc(t(status === 'live' ? 'pane.live' : status === 'asking' ? 'state.asking' : 'card.' + status))}</span>` +
+      (dur ? `<span class="sc-dur" title="${esc(t('info.duration'))}">${esc(dur)}</span>` : '') +
+      (nFiles ? `<button class="sc-files${this.cardFilesOpen ? ' on' : ''}" data-sc="files" aria-expanded="${!!this.cardFilesOpen}">${esc(tn('card.files', nFiles, { n: num(nFiles) }))}${ICON.chevDown}</button>` : '') +
+      `<button class="icon-btn sc-x" data-sc="hide" title="${esc(t('card.hide'))}" aria-label="${esc(t('card.hide'))}">${ICON.x}</button></div>` +
+      (reply ? `<button class="sc-reply" data-sc="reply" dir="auto" title="${esc(t('card.reply_tip'))}">${esc(reply)}</button>`
+        : `<div class="sc-reply none">${esc(t('card.no_reply'))}</div>`) +
+      (nFiles && this.cardFilesOpen ? '<div class="sc-list">' + [...st.files.entries()].map(([file, c]) => {
+        const parts = file.split('/'), name = parts.pop();
+        return `<button class="ifile" data-file="${esc(file)}" title="${esc(file)}"><span class="mono">${esc(name)}</span><small dir="ltr">${esc(parts.slice(-2).join('/'))}</small>${c > 1 ? `<b>×${num(c)}</b>` : ''}</button>`;
+      }).join('') + '</div>' : '');
+  }
+  onCardClick(e) {
+    const f = e.target.closest('[data-file]');
+    if (f) { this.cardFilesOpen = false; this.renderCard(); this.jumpToFile(f.dataset.file); return; }
+    const b = e.target.closest('[data-sc]');
+    if (!b) return;
+    if (b.dataset.sc === 'files') { this.cardFilesOpen = !this.cardFilesOpen; this.renderCard(); }
+    else if (b.dataset.sc === 'hide') { setCard(false); toast(t('card.hidden_toast')); }
+    else if (b.dataset.sc === 'reply' && this.lastText && this.body.contains(this.lastText.el)) this.jumpTo(this.lastText.el);
   }
 
   // ---------- search inside this session ----------
@@ -2804,6 +2869,7 @@ class Pane {
     const unanswered = new Set(Object.keys(tools).filter((id) => tools[id].classList.contains('ask-card') && tools[id].classList.contains('pending')));
     const w = this.waiting && !window.CCPreviewCore.pendingInTranscript(this.waiting, unanswered) ? this.waiting : null;
     box.hidden = !w;
+    this.renderCard();
     if (!w) { box.innerHTML = ''; return; }
     const plan = w.tool === 'ExitPlanMode';
     let h = `<div class="pw-head"><span class="pw-dot"></span><b>${t(plan ? 'wait.plan' : 'wait.question')}</b><small>${t('wait.terminal')} · ${hhmm(new Date(w.at).toISOString())}</small></div>`;
@@ -2927,6 +2993,7 @@ class Pane {
         this.pendingUser = null;
         el = document.createElement('div');
         el.className = 'msg ai';
+        if (!ev.update) { const text = window.CCPreviewCore.plainText(ev.text); if (text) this.lastText = { el, text }; }
         el.innerHTML = md(ev.text) + `<div class="msg-actions"><button class="icon-btn" data-act="copy" title="${esc(t('msg.copy_tip'))}">${ICON.copy}</button>` +
           `<button class="icon-btn" data-act="page" title="${esc(t('msg.to_page_tip'))}">${ICON.page}</button></div>`;
         el._raw = ev.text;
@@ -2958,6 +3025,7 @@ class Pane {
       if (el) { frag.append(el); added++; }
     });
     this.body.append(frag);
+    if (!this.loaded) { this.loaded = true; this.renderCard(); } // the first batch shows the card right away, so it doesn't move the scroll later
     if (this.waiting && added) this.renderWait(false); // the transcript may now show that question itself
     touched.forEach((g) => g && updateGroup(g));
     this.scheduleInfo();
