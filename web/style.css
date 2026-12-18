@@ -423,7 +423,20 @@
 
   .ask-badge { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; color: var(--accent); }
   .ask-badge::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
-  #notifyBtn.on { color: var(--accent); }
+  #settingsMenu { position: fixed; z-index: 15; min-width: 260px; max-width: calc(100vw - 16px); padding: 4px; border-radius: 10px; background: var(--raised); border: 1px solid var(--line); box-shadow: var(--shadow); animation: in .15s var(--ease); }
+  #settingsMenu button { display: flex; width: 100%; align-items: center; gap: 10px; min-height: 36px; padding: 0 10px; border: 0; border-radius: 7px; background: none; cursor: pointer; font-size: 13px; text-align: start; color: var(--fg); }
+  #settingsMenu button:hover, #settingsMenu button:focus-visible { background: var(--hover); }
+  #settingsMenu button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  #settingsMenu button.sep { margin-top: 5px; position: relative; }
+  #settingsMenu button.sep::before { content: ''; position: absolute; inset-inline: 6px; top: -3px; border-top: 1px solid var(--line-soft); }
+  #settingsMenu .mi { display: grid; place-items: center; flex: none; color: var(--muted); }
+  #settingsMenu button.on .mi, #settingsMenu button.on .k { color: var(--accent); }
+  #settingsMenu .ml { flex: 1; min-width: 0; }
+  #settingsMenu .k { margin-inline-start: auto; color: var(--muted); font-size: 12px; white-space: nowrap; }
+  #settingsMenu kbd { margin-inline-start: auto; }
+  #settingsBtn[aria-expanded="true"] { background: var(--hover); color: var(--fg); }
+  #notifyAsk { position: fixed; bottom: 72px; left: 50%; transform: translateX(-50%); z-index: 29; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: center; max-width: calc(100vw - 24px); padding: 10px 14px; border-radius: 12px; background: var(--raised); border: 1px solid var(--line); box-shadow: var(--shadow); font-size: 13px; animation: in .2s var(--ease); }
+  #notifyAsk[hidden] { display: none; }
   /* plan usage: gauge button with the highest percentage, and a popover with both limits */
   .usage-btn { width: auto !important; min-width: 28px; padding: 0 6px; gap: 4px; display: inline-flex; align-items: center; }
   .usage-btn[hidden] { display: none; }
@@ -668,6 +681,10 @@
   .bgv-dir { display: flex; align-items: center; gap: 4px; min-width: 0; }
   .bgv-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 8px; }
   .bgv-actions small { color: var(--faint); }
+  .setup-box .btn { margin-bottom: 8px; }
+  .setup-box .u-note { color: var(--muted); font-size: 12px; }
+  .setup-box .u-note.setup-after { color: var(--fg); }
+  .linkbtn { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
   .u-note { margin: 0 0 6px; line-height: 1.6; } small.u-note { display: block; margin: 8px 0 0; color: var(--faint); }
   .bgv-files { display: flex; flex-direction: column; gap: 2px; }
   .bgp { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -688,6 +705,8 @@
   .sx-none { color: var(--faint); font-size: 12px; padding: 0 6px; }
   .pa-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .vempty-in { color: var(--muted); font-size: 14px; padding: 24px 0; }
+  .vgone { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; color: var(--fg); }
+  .vgone p { margin: 0 0 10px; color: var(--muted); }
   .vempty-in .quick { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
   .vempty-in .quick button { justify-content: flex-start; height: auto; padding: 8px 12px; text-align: start; }
   /* denser text when several panes share the screen */

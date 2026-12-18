@@ -27,8 +27,8 @@
   <div id="sessionsPane" class="pane" hidden>
     <div class="pane-tools">
       <label class="field"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="sessFilter" data-i18n-placeholder="sessions.filter_ph" autocomplete="off"></label>
-      <button id="groupBy" class="btn"></button>
-      <button id="foldAll" class="btn"></button>
+      <button id="groupBy" class="btn" data-i18n-title="group.by_project_tip"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button>
+      <button id="foldAll" class="btn" data-i18n-title="sessions.fold"><svg viewBox="0 0 24 24"><path d="M7 20l5-5 5 5M7 4l5 5 5-5"/></svg></button>
     </div>
     <div class="sess-filters" id="sessFilters" role="tablist" data-i18n-aria-label="sessions.filter_aria"></div>
     <div class="date-row">
@@ -63,13 +63,8 @@
   <div class="side-foot">
     <button id="srvBtn" class="chip"><span class="dot"></span><span class="lbl"></span><span class="act"></span></button>
     <span id="saveState"></span>
-    <button id="exportBtn" class="icon-btn" data-i18n-title="pages.export_tip"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg></button>
-    <button id="importBtn" class="icon-btn" data-i18n-title="pages.import_tip"><svg viewBox="0 0 24 24"><path d="M12 15V4M7 9l5-5 5 5M5 20h14"/></svg></button>
     <button id="usageBtn" class="icon-btn usage-btn" hidden></button>
-    <button id="notifyBtn" class="icon-btn"></button>
-    <button id="langBtn" class="icon-btn"></button>
-    <button id="themeBtn" class="icon-btn"></button>
-    <button id="close" class="icon-btn" data-i18n-title="side.hide"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg></button>
+    <button id="settingsBtn" class="icon-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="settingsMenu" data-i18n-title="settings.title" data-i18n-aria-label="settings.title"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3h0a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8v0a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
   </div>
   <div id="resizer" data-i18n-title="side.resize"></div>
 </aside>
@@ -102,6 +97,12 @@
 <div id="toast" hidden></div>
 <div class="menu" id="widthMenu" hidden></div>
 <div class="menu" id="usageMenu" hidden></div>
+<div class="menu" id="settingsMenu" role="menu" hidden></div>
+<div id="notifyAsk" role="region" data-i18n-aria-label="notify.ask" hidden>
+  <span data-i18n="notify.ask"></span>
+  <button class="btn primary" id="notifyAllow" data-i18n="notify.ask_allow"></button>
+  <button class="btn" id="notifyLater" data-i18n="notify.ask_later"></button>
+</div>
 <div id="lightbox" hidden>
   <div class="lb-top">
     <span id="lbCount" class="lb-count"></span>

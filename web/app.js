@@ -40,6 +40,10 @@ const ICON = {
   sun: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
   moon: '<svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>',
   bell: '<svg viewBox="0 0 24 24"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10 20a2 2 0 0 0 4 0"/></svg>',
+  globe: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>',
+  download: '<svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>',
+  upload: '<svg viewBox="0 0 24 24"><path d="M12 15V4M7 9l5-5 5 5M5 20h14"/></svg>',
+  sidebar: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg>',
   bellOff: '<svg viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 9.5-4.9M18 8c0 7 3 8 3 8H8M3 16s3-1 3-8M10 20a2 2 0 0 0 4 0M3 3l18 18"/></svg>',
 };
 
@@ -874,7 +878,7 @@ $('searchBtn').onclick = openSearch;
 // =====================================================================
 // export / import
 // =====================================================================
-$('exportBtn').onclick = () => {
+function exportPages() {
   save();
   const data = JSON.stringify({ app: 'pad', version: 1, exported: new Date().toISOString(), pages: state.pages }, null, 2);
   const a = document.createElement('a');
@@ -883,8 +887,8 @@ $('exportBtn').onclick = () => {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   toast(tn('pages.exported', state.pages.length));
-};
-$('importBtn').onclick = () => $('importFile').click();
+}
+const importPages = () => $('importFile').click();
 $('importFile').onchange = async (e) => {
   const f = e.target.files[0];
   e.target.value = '';
@@ -915,24 +919,19 @@ const themeName = () => t('theme.title', { name: t(THEME_LABEL[ui.theme]) });
 function applyTheme() {
   if (ui.theme === 'auto') document.documentElement.removeAttribute('data-theme');
   else document.documentElement.dataset.theme = ui.theme;
-  $('themeBtn').innerHTML = ICON[{ auto: 'auto', light: 'sun', dark: 'moon' }[ui.theme]];
-  $('themeBtn').title = themeName();
+  renderSettings();
 }
-$('themeBtn').onclick = () => {
+function cycleTheme() {
   ui.theme = THEMES[(THEMES.indexOf(ui.theme) + 1) % THEMES.length];
   applyTheme();
   toast(themeName());
   saveUi();
-};
+}
 
-// Language button: shows the other language. Switching redraws the markup and everything JS renders;
+// Language item of the settings menu: switches to the other language. Switching redraws the markup and everything JS renders;
 // open sessions are reopened because their transcript text was built in the old language
 // (scroll position and panes come back as after a reload).
-function renderLangBtn() {
-  $('langBtn').textContent = t('lang.other');
-  $('langBtn').title = t('lang.switch');
-}
-$('langBtn').onclick = () => {
+function switchLang() {
   ui.lang = LANG === 'ar' ? 'en' : 'ar';
   setLang(ui.lang);
   saveUi();
@@ -940,7 +939,6 @@ $('langBtn').onclick = () => {
   lbClose(); // its text and the images' captions were built in the old language
   fillCompare();
   document.querySelectorAll('.dd-native').forEach(syncSelect);
-  renderLangBtn();
   applyTheme();
   renderNotifyBtn();
   renderUsage();
@@ -951,7 +949,7 @@ $('langBtn').onclick = () => {
   renderThumbs();
   restoreTabs(true);
   setTab(ui.tab);
-};
+}
 
 function setCollapsed(v) {
   ui.collapsed = v;
@@ -959,8 +957,78 @@ function setCollapsed(v) {
   saveUi();
   if (!v) requestAnimationFrame(renderThumbs);
 }
-$('close').onclick = () => setCollapsed(true);
 $('open').onclick = () => setCollapsed(false);
+
+// =====================================================================
+// settings menu: the gear in the sidebar footer. Every item has an icon, a label and its current state.
+// Add a row to settingsItems() to give it a place here (the "Simple view" and "Show tips" toggles are meant to land in it).
+// =====================================================================
+function settingsItems() {
+  const perm = 'Notification' in window ? Notification.permission : 'unsupported';
+  const on = notifyOn();
+  const themeValue = { auto: t('theme.auto_short'), light: t('theme.light'), dark: t('theme.dark') }[ui.theme];
+  const items = [];
+  // keep: the menu stays open after the click so the new state can be seen (toggles); the rest close it
+  if (ui.tab === 'pages') {
+    items.push({ k: 'export', icon: ICON.download, label: t('settings.export'), run: exportPages });
+    items.push({ k: 'import', icon: ICON.upload, label: t('settings.import'), run: importPages });
+  }
+  items.push({ k: 'notify', icon: on ? ICON.bell : ICON.bellOff, label: t('settings.notify'), on, keep: true, run: toggleNotify,
+    value: t(perm === 'unsupported' ? 'settings.unsupported' : perm === 'denied' ? 'settings.blocked' : on ? 'settings.on' : 'settings.off') });
+  items.push({ k: 'lang', icon: ICON.globe, label: t('settings.lang'), value: t('lang.name'), keep: true, run: switchLang });
+  items.push({ k: 'theme', icon: ICON[{ auto: 'auto', light: 'sun', dark: 'moon' }[ui.theme]], label: t('settings.theme'), value: themeValue, keep: true, run: cycleTheme });
+  items.push({ k: 'hide', icon: ICON.sidebar, label: t('settings.hide'), hint: 'Ctrl+\\', run: () => setCollapsed(true) });
+  return items;
+}
+let settingsList = [];
+function renderSettings() {
+  const m = $('settingsMenu');
+  if (m.hidden) return;
+  const focused = m.contains(document.activeElement) && document.activeElement.dataset.k;
+  settingsList = settingsItems();
+  m.innerHTML = settingsList.map((it, i) =>
+    `<button role="menuitem" data-k="${it.k}" class="${it.on ? 'on' : ''}${i && (it.k === 'notify' || it.k === 'hide') ? ' sep' : ''}">` +
+    `<span class="mi">${it.icon}</span><span class="ml">${esc(it.label)}</span>` +
+    (it.value ? `<span class="k">${esc(it.value)}</span>` : it.hint ? `<kbd>${esc(it.hint)}</kbd>` : '') + '</button>').join('');
+  if (focused) { const f = m.querySelector(`[data-k="${focused}"]`); if (f) f.focus(); }
+  const r = $('settingsBtn').getBoundingClientRect(); // follows the button (the sidebar changes sides with the language)
+  m.style.top = Math.max(8, r.top - m.offsetHeight - 8) + 'px'; // the button sits at the bottom of the sidebar
+  m.style.left = Math.max(8, Math.min(isRtl() ? r.left : r.right - m.offsetWidth, innerWidth - m.offsetWidth - 8)) + 'px';
+}
+function openSettings() {
+  $('settingsMenu').hidden = false;
+  $('settingsBtn').setAttribute('aria-expanded', 'true');
+  renderSettings();
+  $('settingsMenu').querySelector('button').focus();
+}
+function closeSettings(refocus) {
+  const m = $('settingsMenu');
+  if (m.hidden) return;
+  m.hidden = true;
+  $('settingsBtn').setAttribute('aria-expanded', 'false');
+  if (refocus) $('settingsBtn').focus();
+}
+$('settingsBtn').onclick = () => ($('settingsMenu').hidden ? openSettings() : closeSettings(true));
+$('settingsMenu').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-k]');
+  const it = b && settingsList.find((x) => x.k === b.dataset.k);
+  if (!it) return;
+  if (!it.keep) closeSettings(it.k !== 'hide');
+  it.run();
+});
+$('settingsMenu').addEventListener('keydown', (e) => {
+  const items = [...$('settingsMenu').querySelectorAll('button')];
+  const i = items.indexOf(document.activeElement);
+  const go = (n) => { e.preventDefault(); items[(n + items.length) % items.length].focus(); };
+  if (e.key === 'ArrowDown') go(i + 1);
+  else if (e.key === 'ArrowUp') go(i - 1);
+  else if (e.key === 'Home') go(0);
+  else if (e.key === 'End') go(items.length - 1);
+  else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeSettings(true); }
+  else if (e.key === 'Tab') closeSettings(false);
+});
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#settingsMenu,#settingsBtn')) closeSettings(false); });
+window.addEventListener('resize', () => closeSettings(false));
 
 function applyWidth(w) {
   ui.sidew = Math.round(Math.max(200, Math.min(w, Math.min(560, window.innerWidth * 0.5))));
@@ -1001,6 +1069,7 @@ function setTab(tab) {
   $('sessionsPane').hidden = tab !== 'sessions';
   $('edWrap').hidden = tab !== 'pages';
   applySetupView(tab);
+  renderSettings(); // Export / Import pages belong to the Pages tab
   tblbar.hidden = true;
   updateBlank();
   if (tab === 'sessions') { renderSessions(); renderEmptyView(); loadSessions(); }
@@ -1978,13 +2047,25 @@ class Pane {
       reset: () => this.reset(), // the whole file is replayed on every (re)connect
       events: (ev) => this.append(ev),
       ready: () => this.onReady(),
+      missing: () => this.onMissing(),
     });
+  }
+
+  // the session's file is gone (deleted or moved): say so instead of showing the loading skeleton forever
+  onMissing() {
+    if (this.es) { this.es.close(); this.es = null; }
+    this.restoring = false;
+    this.rail.hidden = true;
+    this.q('.pmeta').textContent = '';
+    this.body.innerHTML = `<div class="vempty-in vgone"><b>${t('pane.gone_title')}</b><p>${t('pane.gone_why')}</p><button class="btn" data-gone-close>${t('pane.gone_close')}</button></div>`;
+    this.body.querySelector('[data-gone-close]').onclick = () => closePane(this);
   }
 
   onReady() {
     const skel = this.body.querySelector('.vskel');
     if (skel) skel.remove();
     const saved = ui.viewScroll[keyOf(this.key)];
+    if (!this.restoring) maybeAskNotify(); // the user opened a session themselves
     // restore where you were reading after a reload; otherwise jump to the latest message
     const restoreMid = typeof saved === 'number' && this.restoring;
     this.scroll.scrollTop = restoreMid ? saved : this.scroll.scrollHeight;
@@ -3797,14 +3878,9 @@ function notify(p, s, what) {
     n.close();
   };
 }
-function renderNotifyBtn() {
-  const b = $('notifyBtn');
-  const on = ui.notify && 'Notification' in window && Notification.permission === 'granted';
-  b.classList.toggle('on', on);
-  b.innerHTML = on ? ICON.bell : ICON.bellOff;
-  b.title = t(on ? 'notify.on_tip' : 'notify.off_tip');
-}
-$('notifyBtn').onclick = async () => {
+const notifyOn = () => !!ui.notify && 'Notification' in window && Notification.permission === 'granted';
+const renderNotifyBtn = () => renderSettings();
+async function toggleNotify() {
   if (!('Notification' in window)) { toast(t('notify.unsupported')); return; }
   if (ui.notify) { ui.notify = false; toast(t('notify.turned_off')); }
   else {
@@ -3814,7 +3890,24 @@ $('notifyBtn').onclick = async () => {
   }
   saveUi();
   renderNotifyBtn();
-};
+  if (!$('notifyAsk').hidden) closeNotifyAsk();
+}
+
+// A small one-time question after the first session is opened; "Allow" is the same as turning notifications on in the menu.
+function maybeAskNotify() {
+  if (ui.notifyAsked || ui.notify || !('Notification' in window) || Notification.permission !== 'default') return;
+  setTimeout(() => {
+    if (ui.notifyAsked || ui.notify || Notification.permission !== 'default') return;
+    $('notifyAsk').hidden = false;
+  }, 1500);
+}
+function closeNotifyAsk() {
+  $('notifyAsk').hidden = true;
+  ui.notifyAsked = true;
+  saveUi();
+}
+$('notifyAllow').onclick = () => { closeNotifyAsk(); toggleNotify(); };
+$('notifyLater').onclick = closeNotifyAsk;
 
 // =====================================================================
 // plan usage: 5-hour session and weekly limits, as recorded by the optional statusline tap
@@ -3853,7 +3946,29 @@ function renderUsage() {
   m.innerHTML = usage
     ? usageRow(t('usage.session'), five) + usageRow(t('usage.week'), week) +
       `<div class="u-foot">${esc(t(stale ? 'usage.stale' : 'usage.updated', { ago: ago(usage.ts) }))}</div>`
-    : `<div class="u-foot" style="margin:0;padding:0;border:0">${t('usage.setup', { cmd: '<code>npx ccpreview usage install</code>' })}</div>`;
+    : `<p class="u-note" dir="auto">${esc(t('usage.setup'))}</p>${setupBoxHtml()}`;
+}
+// "Let Claude set it up": one sentence to paste into Claude Code that installs the waiting-questions hook and the usage tap
+// (npx ccpreview hook install / usage install), plus how to undo it. Shared by the usage popover and the hosted connect card.
+let setupCopied = false; // the "choose ~/.ccpreview afterwards" note stays after the popover redraws
+function setupBoxHtml() {
+  const after = !SERVER && SRC.dataState !== 'ready' && setupCopied ? `<p class="u-note setup-after" dir="auto">${esc(t('setup.after'))}</p>` : '';
+  return `<div class="setup-box"><button class="btn primary" data-setup="do">${ICON.copy}${esc(t('setup.btn'))}</button>${after}` +
+    `<p class="u-note" dir="auto">${esc(t('setup.what'))}</p>` +
+    `<p class="u-note" dir="auto">${esc(t('setup.undo'))} <button class="linkbtn" data-setup="undo">${esc(t('setup.undo_btn'))}</button></p></div>`;
+}
+async function copySetup(undo, btn) {
+  const ok = await copyText(t(undo ? 'setup.undo_sentence' : 'setup.sentence'));
+  toast(t(ok ? 'setup.copied' : 'copy.failed'));
+  if (!ok) return;
+  if (!undo) setupCopied = true;
+  if (btn && !undo) {
+    btn.innerHTML = ICON.check + esc(t('setup.btn_done'));
+    setTimeout(() => { if (btn.isConnected) btn.innerHTML = ICON.copy + esc(t('setup.btn')); }, 1500);
+  }
+  if (!undo && !SERVER && SRC.dataState !== 'ready' && btn && !btn.closest('.setup-box').querySelector('.setup-after')) {
+    btn.insertAdjacentHTML('afterend', `<p class="u-note setup-after" dir="auto">${esc(t('setup.after'))}</p>`);
+  }
 }
 async function loadUsage() {
   if (serverOff || !SRC.ready) return;
@@ -3867,7 +3982,8 @@ function dataConnectHtml() {
   return `<p class="u-note" dir="auto">${esc(t(again ? 'data.connect_again' : 'data.connect_text'))}</p>` +
     `<p class="bgv-dir"><span class="ipath" dir="ltr">~/.ccpreview</span><button class="icopy" data-copy="~/.ccpreview" title="${esc(t('info.copy'))}">${ICON.copy}</button></p>` +
     `<div class="bgv-actions"><button class="btn primary" data-data-connect>${esc(t(again ? 'data.allow' : 'data.pick'))}</button></div>` +
-    `<small class="u-note" dir="auto">${esc(t('data.note'))}</small>`;
+    `<small class="u-note" dir="auto">${esc(t('data.note'))}</small>` +
+    `<div class="u-foot">${setupBoxHtml()}</div>`;
 }
 async function connectData() {
   try {
@@ -3881,7 +3997,9 @@ async function connectData() {
 }
 $('usageMenu').addEventListener('click', (e) => {
   const c = e.target.closest('[data-copy]');
+  const su = e.target.closest('[data-setup]');
   if (c) copyText(c.dataset.copy).then((ok) => toast(t(ok ? 'info.copied' : 'copy.failed')));
+  else if (su) copySetup(su.dataset.setup === 'undo', su);
   else if (e.target.closest('[data-data-connect]')) connectData();
 });
 $('usageBtn').onclick = async (e) => {
@@ -4066,7 +4184,6 @@ function restoreTabs(restoring) {
   readHash();
   applyWidth(ui.sidew);
   applyTheme();
-  renderLangBtn();
   document.body.classList.toggle('collapsed', !!ui.collapsed);
   try { IS_BRAVE = !!(navigator.brave && (await navigator.brave.isBrave())); } catch (e) {}
   sourceState = await SRC.init();
