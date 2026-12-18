@@ -621,9 +621,39 @@
     return s;
   }
 
+  // Simple view: the tool calls of one turn as counts a non-developer can read ("read 3 files, ran a
+  // command"). Files are counted once per path; anything else counts calls. Order is fixed so the
+  // sentence reads the same way every turn. Item: { k, n }.
+  const DIGEST_ORDER = ['read', 'search', 'edit', 'create', 'run', 'web', 'browser', 'agent', 'plan', 'ask', 'other'];
+  function toolKind(name) {
+    name = String(name || '');
+    if (/^(Read|NotebookRead|LS)$/.test(name)) return 'read';
+    if (/^(Grep|Glob|ToolSearch)$/.test(name)) return 'search';
+    if (/^(Edit|MultiEdit|NotebookEdit)$/.test(name)) return 'edit';
+    if (name === 'Write') return 'create';
+    if (/^(Bash|BashOutput|PowerShell|Monitor|KillShell|TaskStop)$/.test(name)) return 'run';
+    if (/^(WebSearch|WebFetch)$/.test(name)) return 'web';
+    if (/^mcp__.*(chrome|browser|playwright|puppeteer)/i.test(name)) return 'browser';
+    if (/^(Task|Agent)$/.test(name)) return 'agent';
+    if (/^(TodoWrite|ExitPlanMode|EnterPlanMode|TaskCreate|TaskUpdate)$/.test(name)) return 'plan';
+    if (name === 'AskUserQuestion') return 'ask';
+    return 'other';
+  }
+  function toolDigest(tools) {
+    const seen = new Map(); // kind -> Set of keys
+    for (const ev of tools || []) {
+      if (!ev || ev.k !== 'tool') continue;
+      const kind = toolKind(ev.name);
+      const file = ev.diff ? ev.diff.file : kind === 'read' ? ev.sum : '';
+      if (!seen.has(kind)) seen.set(kind, new Set());
+      seen.get(kind).add(file && (kind === 'read' || kind === 'edit' || kind === 'create') ? 'f:' + file : 'id:' + (ev.id || seen.get(kind).size));
+    }
+    return DIGEST_ORDER.filter((k) => seen.has(k)).map((k) => ({ k, n: seen.get(k).size }));
+  }
+
   return {
     PER_PROJECT, EDGE_BYTES, META_CONCURRENCY, META_V, convert, toolEvent, toolSummary, textOf, cleanPrompt, stripReminders,
     updateMeta, listSessions, cmdPaths, locateTasks, openBg, bgRunning, exitedText, BG_STALE, parsePending, parseUsage, edgeLines, mapLimit, packMeta, unpackMeta, splitLines, safeDir, safeId, basename, pendingInTranscript, textDir, preDirs,
-    imageState, scanImages, mergeImages, crc32, zipStore, plainText,
+    imageState, scanImages, mergeImages, crc32, zipStore, plainText, toolKind, toolDigest,
   };
 });

@@ -44,6 +44,7 @@ const ICON = {
   download: '<svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>',
   upload: '<svg viewBox="0 0 24 24"><path d="M12 15V4M7 9l5-5 5 5M5 20h14"/></svg>',
   sidebar: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg>',
+  list: '<svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h10M4 17h13"/></svg>',
   bellOff: '<svg viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 9.5-4.9M18 8c0 7 3 8 3 8H8M3 16s3-1 3-8M10 20a2 2 0 0 0 4 0M3 3l18 18"/></svg>',
 };
 
@@ -275,6 +276,7 @@ function loadUi() {
   try { Object.assign(ui, JSON.parse(localStorage.getItem(LS_UI)) || {}); } catch (e) {}
   if (!ui.edScroll || typeof ui.edScroll !== 'object') ui.edScroll = {};
   if (!ui.viewScroll || typeof ui.viewScroll !== 'object') ui.viewScroll = {};
+  if (typeof ui.simple !== 'boolean') delete ui.simple; // unset: the default follows the mode (see simpleView)
   if (!Array.isArray(ui.shut)) ui.shut = [];
   if (!Array.isArray(ui.openAgents)) ui.openAgents = [];
   if (!Array.isArray(ui.closedAgents)) ui.closedAgents = [];
@@ -962,6 +964,16 @@ document.addEventListener('pointerdown', (e) => {
   allPanes().forEach((p) => { if (p.cardFilesOpen && !e.target.closest('.psumcard')) { p.cardFilesOpen = false; p.renderCard(); } });
 }, true);
 
+// Simple view: a run of tool calls is described in plain words ("Read 3 files, ran 2 commands"). On by default on the
+// hosted page (non-developers), off with `npx ccpreview`, until the user picks.
+const simpleView = () => (typeof ui.simple === 'boolean' ? ui.simple : !SERVER);
+function setSimple(on) {
+  ui.simple = on;
+  saveUi();
+  allPanes().forEach((p) => p.body.querySelectorAll('details.tools').forEach(updateGroup));
+  renderSettings();
+}
+
 function setCollapsed(v) {
   ui.collapsed = v;
   document.body.classList.toggle('collapsed', v);
@@ -988,6 +1000,7 @@ function settingsItems() {
     value: t(perm === 'unsupported' ? 'settings.unsupported' : perm === 'denied' ? 'settings.blocked' : on ? 'settings.on' : 'settings.off') });
   items.push({ k: 'lang', icon: ICON.globe, label: t('settings.lang'), value: t('lang.name'), keep: true, run: switchLang });
   items.push({ k: 'theme', icon: ICON[{ auto: 'auto', light: 'sun', dark: 'moon' }[ui.theme]], label: t('settings.theme'), value: themeValue, keep: true, run: cycleTheme });
+  items.push({ k: 'simple', icon: ICON.list, label: t('settings.simple'), on: simpleView(), keep: true, run: () => setSimple(!simpleView()), value: t(simpleView() ? 'settings.on' : 'settings.off') });
   items.push({ k: 'card', icon: ICON.page, label: t('settings.card'), on: !ui.hideCard, keep: true, run: () => setCard(!!ui.hideCard), value: t(ui.hideCard ? 'settings.off' : 'settings.on') });
   items.push({ k: 'hide', icon: ICON.sidebar, label: t('settings.hide'), hint: 'Ctrl+\\', run: () => setCollapsed(true) });
   return items;
@@ -2965,6 +2978,7 @@ class Pane {
         t.className = 'tool pending';
         t.dataset.name = ev.name;
         t.dataset.sum = ev.sum;
+        t.dataset.id = ev.id;
         if (ev.diff && ev.diff.file) t.dataset.file = ev.diff.file;
         const d = ev.diff ? diffHtml(ev.diff) : null;
         t.innerHTML = `<summary><span class="st-ico"><span class="spin"></span></span><span class="t-name">${esc(ev.name)}</span>` +
@@ -3269,9 +3283,19 @@ function updateGroup(g) {
   const last = tools[tools.length - 1];
   const n = tools.length;
   const status = pending ? '<span class="st-ico"><span class="spin"></span></span>' : bad ? `<span class="st-ico bad">${ICON.x}</span>` : `<span class="st-ico ok">${ICON.check}</span>`;
-  const label = tn('tools.count', n);
-  g.querySelector('summary').innerHTML = `${ICON.chev}${status}<span>${label}</span>` +
-    (last ? `<span class="g-last" dir="auto"><b>${esc(last.dataset.name)}</b> ${esc(last.dataset.sum)}</span>` : '');
+  const plain = simpleView() && digestSentence(tools);
+  g.classList.toggle('plain', !!plain);
+  g.querySelector('summary').innerHTML = plain ? `${ICON.chev}${status}<span class="g-plain" dir="auto">${esc(plain)}</span>`
+    : `${ICON.chev}${status}<span>${tn('tools.count', n)}</span>` +
+      (last ? `<span class="g-last" dir="auto"><b>${esc(last.dataset.name)}</b> ${esc(last.dataset.sum)}</span>` : '');
+}
+// "Read 3 files, edited 1 file, ran 2 commands": the plain-words line of Simple view, from the tool rows of one group
+function digestSentence(tools) {
+  const items = window.CCPreviewCore.toolDigest([...tools].map((d) => ({
+    k: 'tool', name: d.dataset.name, sum: d.dataset.sum, id: d.dataset.id, diff: d.dataset.file ? { file: d.dataset.file } : null,
+  })));
+  const s = items.map(({ k, n }) => tn('digest.' + k, n, { n: num(n) })).join(t('digest.sep'));
+  return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
 // ---------- pane management ----------

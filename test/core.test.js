@@ -815,3 +815,34 @@ test('plainText: Arabic text and empty input', () => {
   assert.strictEqual(core.plainText(''), '');
   assert.strictEqual(core.plainText(undefined), '');
 });
+
+const tool = (name, extra) => Object.assign({ k: 'tool', id: name + Math.random(), name, sum: '' }, extra);
+
+test('toolDigest: counts files once per path and keeps a fixed order', () => {
+  const d = core.toolDigest([
+    tool('Bash', { sum: 'run tests' }),
+    tool('Read', { sum: '/a.js' }),
+    tool('Read', { sum: '/a.js' }),
+    tool('Read', { sum: '/b.js' }),
+    tool('Edit', { diff: { file: '/a.js', edits: [] } }),
+    tool('MultiEdit', { diff: { file: '/a.js', edits: [] } }),
+    tool('Write', { diff: { file: '/c.js', write: true, edits: [] } }),
+    tool('Grep', { sum: 'foo' }),
+  ]);
+  assert.deepStrictEqual(d, [{ k: 'read', n: 2 }, { k: 'search', n: 1 }, { k: 'edit', n: 1 }, { k: 'create', n: 1 }, { k: 'run', n: 1 }]);
+});
+
+test('toolDigest: web, browser, agents, plan, questions and unknown tools', () => {
+  const d = core.toolDigest([
+    tool('WebSearch'), tool('WebFetch'), tool('mcp__claude-in-chrome__computer'), tool('Agent'), tool('Task'),
+    tool('TodoWrite'), tool('AskUserQuestion'), tool('mcp__linear__get_issue'),
+    { k: 'text', text: 'not a tool' },
+  ]);
+  assert.deepStrictEqual(d, [{ k: 'web', n: 2 }, { k: 'browser', n: 1 }, { k: 'agent', n: 2 }, { k: 'plan', n: 1 }, { k: 'ask', n: 1 }, { k: 'other', n: 1 }]);
+});
+
+test('toolDigest: empty input', () => {
+  assert.deepStrictEqual(core.toolDigest([]), []);
+  assert.deepStrictEqual(core.toolDigest(undefined), []);
+});
+
