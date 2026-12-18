@@ -706,9 +706,88 @@
     return !!(open || shownInPane || live);
   }
 
+  // ---------- quick switcher, sidebar keyboard, shortcuts sheet ----------
+  // For matching: lower case, no Arabic vowel marks or tatweel, one alef and one ya, so "اصلاح" finds "إصلاح".
+  function norm(s) {
+    return String(s || '').toLowerCase().replace(/[\u064B-\u065F\u0670\u0640]/g, '').replace(/[\u0622\u0623\u0625]/g, '\u0627').replace(/\u0649/g, '\u064A');
+  }
+  // The quick switcher. No query: the same picks as the new-tab screen. A query: every session AND subagent whose title
+  // (or project name) has all the words, in any order. A title that starts with a word ranks above one that only contains
+  // it, then the newest. Rows are { p, s, a } (a is the subagent, or null).
+  function switcherRank(list, q, isLive, n = 40) {
+    const words = norm(q).split(/\s+/).filter(Boolean);
+    if (!words.length) return emptyPicks(list, '', isLive);
+    const rows = [];
+    (list || []).forEach((p) => (p.sessions || []).forEach((s) => {
+      rows.push({ p, s, a: null, title: s.title, at: s.active || s.mtime || 0, bonus: 0.1 });
+      (s.agents || []).forEach((a) => rows.push({ p, s, a, title: a.description || 'subagent', extra: [a.type, a.model].join(' '), at: a.mtime || 0, bonus: 0 }));
+    }));
+    const out = [];
+    rows.forEach((r) => {
+      const title = norm(r.title), other = norm(`${r.p.name} ${r.extra || ''}`), tw = title.split(/[\s\-_/.:]+/);
+      let score = r.bonus;
+      for (const w of words) {
+        if (title.startsWith(w)) score += 4;
+        else if (tw.some((x) => x.startsWith(w))) score += 3;
+        else if (title.includes(w)) score += 2;
+        else if (other.includes(w)) score += 1;
+        else return;
+      }
+      out.push({ p: r.p, s: r.s, a: r.a, score, at: r.at });
+    });
+    out.sort((x, y) => (y.score - x.score) || (y.at - x.at));
+    return { found: out.slice(0, n).map(({ p, s, a }) => ({ p, s, a })), live: [], recent: [] };
+  }
+  // Up / Down / Home / End between n rows: the new index, or -1 when the key is not a movement key.
+  function moveIndex(n, i, key) {
+    if (!n) return -1;
+    if (key === 'Home') return 0;
+    if (key === 'End') return n - 1;
+    if (key === 'ArrowDown') return Math.min(n - 1, i + 1);
+    if (key === 'ArrowUp') return Math.max(0, i - 1);
+    return -1;
+  }
+  // Alt+Shift+Up / Down: the row before / after the current one (d = -1 / 1), stopping at the ends. No current row (i = -1): Down starts at the top, Up at the bottom.
+  function stepIndex(n, i, d) {
+    if (!n) return -1;
+    if (i < 0) return d > 0 ? 0 : n - 1;
+    return Math.max(0, Math.min(n - 1, i + d));
+  }
+  // Left / Right on a group: the arrow toward the end of the line opens it, the other closes it (mirrored in RTL).
+  function treeKey(key, rtl) {
+    if (key !== 'ArrowLeft' && key !== 'ArrowRight') return '';
+    return (key === 'ArrowRight') !== !!rtl ? 'expand' : 'collapse';
+  }
+  // The shortcuts sheet's search: groups [{ k, title, rows: [{ keys: [[...], ...], label }] }] cut down to the rows whose label or keys contain every word typed.
+  function filterShortcuts(groups, q) {
+    const words = norm(q).split(/\s+/).filter(Boolean);
+    if (!words.length) return groups;
+    return groups.map((g) => ({ ...g, rows: g.rows.filter((r) => {
+      const hay = norm(`${r.label} ${r.keys.map((c) => c.join(' ')).join(' ')}`);
+      return words.every((w) => hay.includes(w));
+    }) })).filter((g) => g.rows.length);
+  }
+
+  // Where an opened session goes: 'focus' (it is already open somewhere: go there), 'here' (the active pane is empty, or Shift: replace it),
+  // 'beside' (Ctrl: a new column), 'newTab' (the default: never in place of another session), 'full' (a new tab is wanted but there is no room).
+  function openDecision({ shownIn, activeEmpty, tabsCount, max, mods = {} }) {
+    if (shownIn) return 'focus';
+    if (activeEmpty) return 'here';
+    if (mods.beside) return 'beside';
+    if (mods.here) return 'here';
+    return tabsCount >= max ? 'full' : 'newTab';
+  }
+  // The tab to close to make room: the one used longest ago (`used` = a time per tab), never the current one; -1 when there is no other.
+  function oldestTab(used, cur) {
+    let best = -1;
+    used.forEach((u, i) => { if (i !== cur && (best < 0 || u < used[best])) best = i; });
+    return best;
+  }
+
   return {
     PER_PROJECT, EDGE_BYTES, META_CONCURRENCY, META_V, convert, toolEvent, toolSummary, textOf, cleanPrompt, stripReminders,
     updateMeta, listSessions, cmdPaths, locateTasks, openBg, bgRunning, exitedText, BG_STALE, parsePending, parseUsage, edgeLines, mapLimit, packMeta, unpackMeta, splitLines, safeDir, safeId, basename, pendingInTranscript, textDir, preDirs,
     imageState, scanImages, mergeImages, crc32, zipStore, plainText, toolKind, toolDigest, tipPlacement, pushClosed, tabStep, tabsToClose, tabLabel, emptyPicks, agentsOpenState,
+    openDecision, oldestTab, norm, switcherRank, moveIndex, stepIndex, treeKey, filterShortcuts,
   };
 });

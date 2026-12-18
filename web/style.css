@@ -813,7 +813,15 @@
   .qf-n { font-size: 11px; font-variant-numeric: tabular-nums; opacity: .85; }
   .qf.has-live:not(.on) .qf-n { color: var(--live); font-weight: 700; opacity: 1; }
   .qf.has-ask:not(.on) .qf-n { color: var(--accent); font-weight: 700; opacity: 1; }
-  .sess.on:not(.act) { background: color-mix(in oklch, var(--accent-soft) 55%, transparent); }
+  /* which session you are in: a strong bar for the one in the active column, a small dot for the ones open elsewhere (other columns or tabs) */
+  .sess.on:not(.act) { background: color-mix(in oklch, var(--accent-soft) 40%, transparent); }
+  .sess.on:not(.act)::after { content: ''; position: absolute; inset-inline-start: 3px; top: 50%; width: 5px; height: 5px; margin-top: -2.5px; border-radius: 50%; background: var(--accent); opacity: .7; }
+  .sess.act { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+  :root[dir="rtl"] .sess.act { box-shadow: inset -3px 0 0 var(--accent); }
+  .sess:focus-visible, .proj-name:focus-visible, #sessList.kbd .sess:focus, #sessList.kbd .proj-name:focus { outline: 2px solid var(--accent); outline-offset: -2px; }
+  #sessList .sess { scroll-margin-block: 62px 10px; } /* the project header sticks to the top: scrolled-to rows stop below it */
+  .sess.flash { animation: sessFlash 1.3s var(--ease); }
+  @keyframes sessFlash { 0%, 55% { background: color-mix(in oklch, var(--accent) 30%, transparent); } }
   .t-name { flex: none; }
   .side-foot .icon-btn { width: 28px; height: 28px; }
   #langBtn { font-size: 12px; font-weight: 700; }
@@ -836,10 +844,10 @@
   #tblbar { position: fixed; z-index: 10; display: flex; gap: 2px; padding: 3px; border-radius: var(--r); background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow); }
   #tblbar .btn { height: 26px; font-size: 12px; padding: 0 8px; border: 0; background: none; }
   #tblbar .btn:hover { background: var(--hover); }
-  #search { position: fixed; inset: 0; background: oklch(0.15 0.01 60 / .35); z-index: 20; display: flex; justify-content: center; align-items: flex-start; padding-top: 14vh; animation: in .15s var(--ease); }
-  #search .box { width: min(640px, 92vw); background: var(--raised); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); overflow: hidden; }
-  #search .qrow { display: flex; align-items: center; gap: 10px; padding: 0 16px; border-bottom: 1px solid var(--line); color: var(--faint); }
-  #search input { flex: 1; border: 0; padding: 16px 0; font-size: 17px; background: none; outline: none; color: var(--fg); }
+  #search, #switcher, #keysSheet { position: fixed; inset: 0; background: oklch(0.15 0.01 60 / .35); z-index: 20; display: flex; justify-content: center; align-items: flex-start; padding-top: 14vh; animation: in .15s var(--ease); }
+  #search .box, #switcher .box, #keysSheet .box { width: min(640px, 92vw); background: var(--raised); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); overflow: hidden; }
+  #search .qrow, #switcher .qrow { display: flex; align-items: center; gap: 10px; padding: 0 16px; border-bottom: 1px solid var(--line); color: var(--faint); }
+  #search input, #switcher input { flex: 1; border: 0; padding: 16px 0; font-size: 17px; background: none; outline: none; color: var(--fg); }
   #results { list-style: none; margin: 0; padding: 6px; max-height: 50vh; overflow-y: auto; }
   #results li { padding: 9px 12px; cursor: pointer; border-radius: var(--r); font-size: 14px; display: flex; gap: 10px; }
   #results li.sel { background: var(--accent-soft); }
@@ -1073,3 +1081,34 @@ details.thinking .th-body { padding: 4px 12px; border-inline-start: 2px solid va
 #tip .tip-text { margin: 0 0 10px; color: var(--fg); }
 #tip .tip-btns { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .tip-on { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--r); }
+
+/* quick switcher (Ctrl+K / Ctrl+P on the Sessions tab) and the shortcuts sheet (?) */
+#switcher, #keysSheet { z-index: 35; } /* over the notification prompt */
+#swList { max-height: 52vh; overflow-y: auto; padding: 6px; }
+#swList .vn-h { margin: 8px 8px 4px; }
+#swList .vn-h:first-child { margin-top: 2px; }
+.sw-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: var(--r); cursor: pointer; font-size: 14px; }
+.sw-row.sel { background: var(--accent-soft); }
+.sw-row .dot { margin: 0; }
+.sw-row .dot.ask { background: var(--accent); }
+.sw-t { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.sw-row.agent .sw-t { font-size: 13px; }
+.sw-m { flex: none; max-width: 45%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--faint); font-size: 12px; }
+.sw-m .ask-badge, .sw-m .live-badge { margin-inline-end: 4px; }
+.sw-tag { flex: none; font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 0 7px; }
+.sw-none { margin: 0; padding: 18px 14px; color: var(--muted); font-size: 13px; }
+.sw-hint { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 8px 14px; border-top: 1px solid var(--line); color: var(--faint); font-size: 12px; }
+.sw-hint span { display: inline-flex; align-items: center; gap: 3px; }
+#keysSheet .box { display: flex; flex-direction: column; max-height: min(78vh, 720px); }
+.ks-top { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px 8px; }
+.ks-top h2 { margin: 0; font-size: 16px; }
+#keysSheet .ks-field { flex: none; margin: 0 16px 8px; }
+#ksBody { overflow-y: auto; padding: 0 16px 14px; }
+.ks-g { margin: 14px 0 4px; font-size: 11.5px; font-weight: 700; color: var(--muted); }
+.ks-row { display: flex; align-items: center; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line-soft); font-size: 13px; }
+.ks-l { flex: 1; min-width: 0; }
+.ks-k { flex: none; direction: ltr; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 8px; max-width: 48%; }
+.ks-c { display: inline-flex; gap: 2px; align-items: center; direction: ltr; }
+.ks-c + .ks-c::before { content: '/'; color: var(--faint); margin-inline-end: 6px; font-size: 11px; }
+
+#toast .toast-btn { margin-inline-start: 8px; padding: 3px 10px; border: 0; border-radius: 6px; background: var(--accent); color: var(--accent-fg); font: inherit; font-weight: 600; cursor: pointer; }
