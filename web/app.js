@@ -7,6 +7,84 @@ const SERVER = SRC.mode === 'server';
 let sourceState = 'loading'; // ready | offline | needs-folder | needs-permission | unsupported | blocked
 const LS_PAGES = 'ccpreview.pages.v1'; // notes pages (the only store in folder mode, a backup in server mode)
 const LS_UI = 'ccpreview.ui.v1';       // per-browser UI state: tab, open panes, widths, scroll
+// =====================================================================
+// every keyboard shortcut of the app, in one table. The `?` sheet draws it, and every menu item and button that has a shortcut
+// looks its keys up here by id (keyText), so a key is written down once.
+// keys: one entry per way to do it, each a combination of key caps; label: i18n key
+// =====================================================================
+const SHORTCUTS = [
+  { k: 'sessions', rows: [
+    { keys: [['Ctrl', 'K'], ['Ctrl', 'P']], id: 'switcher', label: 'keys.r_switcher' },
+    { keys: [['Enter'], ['Shift', 'Enter'], ['Ctrl', 'Enter']], id: 'sw_open', label: 'keys.r_sw_open' },
+    { keys: [['Alt', 'Shift', '↑'], ['Alt', 'Shift', '↓']], id: 'step', label: 'keys.r_step' },
+    { keys: [['Alt', 'T']], id: 'newtab', label: 'keys.r_newtab' },
+    { keys: [['Alt', 'Shift', 'T']], id: 'reopentab', label: 'keys.r_reopen' },
+    { keys: [['Alt', 'W']], id: 'closetab', label: 'keys.r_closetab' },
+    { keys: [['Alt', 'Shift', '←'], ['Alt', 'Shift', '→']], id: 'tabstep', label: 'keys.r_tabstep' },
+    { keys: [['/']], id: 'filter', label: 'keys.r_filter' },
+    { keys: [['↑'], ['↓']], id: 'list', label: 'keys.r_list' },
+    { keys: [['Enter'], ['Shift', 'Enter'], ['Ctrl', 'Enter']], id: 'list_open', label: 'keys.r_list_open' },
+    { keys: [['←'], ['→']], id: 'tree', label: 'keys.r_tree' },
+    { keys: [['Ctrl', '\\']], id: 'sidebar', label: 'keys.r_sidebar' },
+    { keys: [['Alt', '1'], ['Alt', '2']], id: 'tabs', label: 'keys.r_tabs' },
+    { keys: [['?']], id: 'keys', label: 'keys.r_keys' },
+    { keys: [['Esc']], id: 'esc', label: 'keys.r_esc' },
+  ] },
+  { k: 'reading', rows: [
+    { keys: [['Ctrl', 'F']], id: 'find', label: 'keys.r_find' },
+    { keys: [['F3'], ['Shift', 'F3']], id: 'hit', label: 'keys.r_hit' },
+    { keys: [['Enter'], ['Shift', 'Enter']], id: 'hit_box', label: 'keys.r_hit_box' },
+    { keys: [['Home'], ['End']], id: 'ends', label: 'keys.r_ends' },
+    { keys: [['Alt', '↑'], ['Alt', '↓']], id: 'msg', label: 'keys.r_msg' },
+    { keys: [['i']], id: 'info', label: 'keys.r_info' },
+    { keys: [['g']], id: 'gallery', label: 'keys.r_gallery' },
+    { keys: [['Ctrl', 'Alt', '←'], ['Ctrl', 'Alt', '→']], id: 'width', label: 'keys.r_width' },
+  ] },
+  { k: 'images', rows: [
+    { keys: [['←'], ['→']], id: 'img_step', label: 'keys.r_img_step' },
+    { keys: [['+'], ['-']], id: 'img_zoom', label: 'keys.r_img_zoom' },
+    { keys: [['0']], id: 'img_fit', label: 'keys.r_img_fit' },
+    { keys: [['1']], id: 'img_actual', label: 'keys.r_img_actual' },
+    { keys: [['i']], id: 'img_info', label: 'keys.r_img_info' },
+    { keys: [['Esc']], id: 'img_close', label: 'keys.r_img_close' },
+  ] },
+  { k: 'pages', rows: [
+    { keys: [['Ctrl', 'K']], id: 'page_search', label: 'keys.r_page_search' },
+    { keys: [['Ctrl', 'Enter']], id: 'page_new', label: 'keys.r_page_new' },
+    { keys: [['Alt', '↑'], ['Alt', '↓']], id: 'page_step', label: 'keys.r_page_step' },
+    { keys: [['Ctrl', 'Shift', 'V']], id: 'paste', label: 'keys.r_paste' },
+  ] },
+];
+const SHORTCUT_BY_ID = Object.fromEntries(SHORTCUTS.flatMap((g) => g.rows.map((r) => [r.id, r])));
+// "ctrl+alt+←/→" for two arrows on the same base, otherwise the ways joined with " / "
+function chordsText(chords) {
+  if (chords.length > 1 && chords.every((c) => c.length === chords[0].length && /^[↑↓←→]$/.test(c[c.length - 1]) && c.slice(0, -1).join() === chords[0].slice(0, -1).join())) {
+    return [...chords[0].slice(0, -1), chords.map((c) => c[c.length - 1]).join('/')].join('+');
+  }
+  return chords.map((c) => c.join('+')).join(' / ');
+}
+// spec: "id" (every way), "id:2" (the third way) or "id:prev" / "id:next" (the arrow that goes back / forward in this language)
+function keyChords(spec) {
+  const [id, w] = String(spec).split(':'), row = SHORTCUT_BY_ID[id];
+  if (!row) return [];
+  if (w === undefined) return row.keys;
+  const i = w === 'prev' ? (isRtl() ? 1 : 0) : w === 'next' ? (isRtl() ? 0 : 1) : +w;
+  return row.keys[i] ? [row.keys[i]] : [];
+}
+const keyText = (spec) => chordsText(keyChords(spec));
+const ARIA_KEY = { Ctrl: 'Control', Esc: 'Escape', '↑': 'ArrowUp', '↓': 'ArrowDown', '←': 'ArrowLeft', '→': 'ArrowRight', '+': 'Plus', '-': 'Minus', '\\': 'Backslash', '/': 'Slash' };
+const ariaKeys = (spec) => keyChords(spec).map((c) => c.map((k) => ARIA_KEY[k] || k).join('+')).join(' ');
+// "Search in session (Ctrl+F)"; the keys stay left-to-right inside an Arabic sentence
+const withKeys = (text, spec) => (keyText(spec) ? `${text} (\u2066${keyText(spec)}\u2069)` : text);
+const tipAttrs = (text, spec) => ` title="${esc(withKeys(text, spec))}" aria-keyshortcuts="${ariaKeys(spec)}"`;
+// called by applyI18n for every element with data-kbd="id": adds the keys to the tooltip it just set
+function addShortcutTip(el) {
+  const spec = el.dataset.kbd, base = el.getAttribute('title');
+  if (!keyText(spec)) return;
+  if (base) el.setAttribute('title', withKeys(base, spec));
+  el.setAttribute('aria-keyshortcuts', ariaKeys(spec));
+}
+
 // Language first: the markup is translated before the setup below reads it.
 (function () {
   let l;
@@ -30,6 +108,10 @@ const ICON = {
   x: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>',
   chev: '<svg class="chev" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>',
   chevDown: '<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>',
+  bulb: '<svg viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5c.7.7 1 1.5 1 2.5h6c0-1 .3-1.8 1-2.5A6 6 0 0 0 12 3z"/></svg>',
+  more: '<svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>',
+  width: '<svg viewBox="0 0 24 24"><path d="M3 12h18M7 8l-4 4 4 4M17 8l4 4-4 4"/></svg>',
+  agent: '<svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="12" r="2"/><path d="M6 8v8M8 6h4a4 4 0 0 1 4 4v0M8 18h4a4 4 0 0 0 4-4v0"/></svg>',
   chevUp: '<svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg>',
   image: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/></svg>',
   copy: '<svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>',
@@ -40,11 +122,17 @@ const ICON = {
   sun: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
   moon: '<svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>',
   bell: '<svg viewBox="0 0 24 24"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10 20a2 2 0 0 0 4 0"/></svg>',
+  globe: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>',
+  download: '<svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>',
+  upload: '<svg viewBox="0 0 24 24"><path d="M12 15V4M7 9l5-5 5 5M5 20h14"/></svg>',
+  sidebar: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg>',
+  list: '<svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h10M4 17h13"/></svg>',
+  keyboard: '<svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg>',
   bellOff: '<svg viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 9.5-4.9M18 8c0 7 3 8 3 8H8M3 16s3-1 3-8M10 20a2 2 0 0 0 4 0M3 3l18 18"/></svg>',
 };
 
 let state = { pages: [{ html: '', name: '' }], cur: 0 };
-let ui = { tab: 'sessions', sess: null, panes: [], activePane: 0, sidew: DEFAULT_W, collapsed: false, theme: 'auto', shut: [], edScroll: {}, viewScroll: {}, openAgents: [], closedAgents: [], contentW: 'md' };
+let ui = { tab: 'sessions', sess: null, panes: [], activePane: 0, sidew: DEFAULT_W, collapsed: false, theme: 'auto', shut: [], edScroll: {}, viewScroll: {}, openAgents: [], closedAgents: [], allAgents: [], contentW: 'md', stripOpen: {}, tipsDone: false };
 
 // =====================================================================
 // helpers
@@ -97,6 +185,21 @@ function toast(msg) {
   t.hidden = false;
   clearTimeout(toast.t);
   toast.t = setTimeout(() => { t.hidden = true; }, 1900);
+}
+// a toast with one button (shown longer, so there is time to press it)
+function toastAction(msg, label, run) {
+  const el = $('toast');
+  el.hidden = true;
+  void el.offsetWidth;
+  el.textContent = msg + ' ';
+  const b = document.createElement('button');
+  b.className = 'toast-btn';
+  b.textContent = label;
+  b.onclick = () => { el.hidden = true; run(); };
+  el.append(b);
+  el.hidden = false;
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => { el.hidden = true; }, 9000);
 }
 function htmlText(html) {
   const d = document.createElement('div');
@@ -271,10 +374,13 @@ function loadUi() {
   try { Object.assign(ui, JSON.parse(localStorage.getItem(LS_UI)) || {}); } catch (e) {}
   if (!ui.edScroll || typeof ui.edScroll !== 'object') ui.edScroll = {};
   if (!ui.viewScroll || typeof ui.viewScroll !== 'object') ui.viewScroll = {};
+  if (typeof ui.simple !== 'boolean') delete ui.simple; // unset: the default follows the mode (see simpleView)
   if (!Array.isArray(ui.shut)) ui.shut = [];
   if (!Array.isArray(ui.openAgents)) ui.openAgents = [];
   if (!Array.isArray(ui.closedAgents)) ui.closedAgents = [];
+  if (!Array.isArray(ui.allAgents)) ui.allAgents = []; // sessions whose subagent list shows every subagent, not just the latest few
   if (!WIDTHS[ui.contentW]) ui.contentW = 'md';
+  if (!ui.stripOpen || typeof ui.stripOpen !== 'object') ui.stripOpen = {};
   if (!Array.isArray(ui.panes)) ui.panes = [];
   if (!Array.isArray(ui.vtabs)) ui.vtabs = [];
   if (!Array.isArray(ui.moreProj)) ui.moreProj = [];
@@ -874,7 +980,7 @@ $('searchBtn').onclick = openSearch;
 // =====================================================================
 // export / import
 // =====================================================================
-$('exportBtn').onclick = () => {
+function exportPages() {
   save();
   const data = JSON.stringify({ app: 'pad', version: 1, exported: new Date().toISOString(), pages: state.pages }, null, 2);
   const a = document.createElement('a');
@@ -883,8 +989,8 @@ $('exportBtn').onclick = () => {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   toast(tn('pages.exported', state.pages.length));
-};
-$('importBtn').onclick = () => $('importFile').click();
+}
+const importPages = () => $('importFile').click();
 $('importFile').onchange = async (e) => {
   const f = e.target.files[0];
   e.target.value = '';
@@ -915,24 +1021,19 @@ const themeName = () => t('theme.title', { name: t(THEME_LABEL[ui.theme]) });
 function applyTheme() {
   if (ui.theme === 'auto') document.documentElement.removeAttribute('data-theme');
   else document.documentElement.dataset.theme = ui.theme;
-  $('themeBtn').innerHTML = ICON[{ auto: 'auto', light: 'sun', dark: 'moon' }[ui.theme]];
-  $('themeBtn').title = themeName();
+  renderSettings();
 }
-$('themeBtn').onclick = () => {
+function cycleTheme() {
   ui.theme = THEMES[(THEMES.indexOf(ui.theme) + 1) % THEMES.length];
   applyTheme();
   toast(themeName());
   saveUi();
-};
+}
 
-// Language button: shows the other language. Switching redraws the markup and everything JS renders;
+// Language item of the settings menu: switches to the other language. Switching redraws the markup and everything JS renders;
 // open sessions are reopened because their transcript text was built in the old language
 // (scroll position and panes come back as after a reload).
-function renderLangBtn() {
-  $('langBtn').textContent = t('lang.other');
-  $('langBtn').title = t('lang.switch');
-}
-$('langBtn').onclick = () => {
+function switchLang() {
   ui.lang = LANG === 'ar' ? 'en' : 'ar';
   setLang(ui.lang);
   saveUi();
@@ -940,7 +1041,6 @@ $('langBtn').onclick = () => {
   lbClose(); // its text and the images' captions were built in the old language
   fillCompare();
   document.querySelectorAll('.dd-native').forEach(syncSelect);
-  renderLangBtn();
   applyTheme();
   renderNotifyBtn();
   renderUsage();
@@ -951,7 +1051,30 @@ $('langBtn').onclick = () => {
   renderThumbs();
   restoreTabs(true);
   setTab(ui.tab);
-};
+  if (swOpen()) paintSwitcher();
+  if (keysOpen()) paintKeys();
+}
+
+// The summary card at the top of every pane: one switch for all sessions (the card's x, or the settings menu).
+function setCard(on) {
+  ui.hideCard = !on;
+  saveUi();
+  allPanes().forEach((p) => p.renderCard());
+  renderSettings();
+}
+document.addEventListener('pointerdown', (e) => {
+  allPanes().forEach((p) => { if (p.cardFilesOpen && !e.target.closest('.psumcard')) { p.cardFilesOpen = false; p.renderCard(); } });
+}, true);
+
+// Simple view: a run of tool calls is described in plain words ("Read 3 files, ran 2 commands"). On by default on the
+// hosted page (non-developers), off with `npx ccpreview`, until the user picks.
+const simpleView = () => (typeof ui.simple === 'boolean' ? ui.simple : !SERVER);
+function setSimple(on) {
+  ui.simple = on;
+  saveUi();
+  allPanes().forEach((p) => p.body.querySelectorAll('details.tools').forEach(updateGroup));
+  renderSettings();
+}
 
 function setCollapsed(v) {
   ui.collapsed = v;
@@ -959,8 +1082,82 @@ function setCollapsed(v) {
   saveUi();
   if (!v) requestAnimationFrame(renderThumbs);
 }
-$('close').onclick = () => setCollapsed(true);
 $('open').onclick = () => setCollapsed(false);
+
+// =====================================================================
+// settings menu: the gear in the sidebar footer. Every item has an icon, a label and its current state.
+// Add a row to settingsItems() to give it a place here.
+// =====================================================================
+function settingsItems() {
+  const perm = 'Notification' in window ? Notification.permission : 'unsupported';
+  const on = notifyOn();
+  const themeValue = { auto: t('theme.auto_short'), light: t('theme.light'), dark: t('theme.dark') }[ui.theme];
+  const items = [];
+  // keep: the menu stays open after the click so the new state can be seen (toggles); the rest close it
+  if (ui.tab === 'pages') {
+    items.push({ k: 'export', icon: ICON.download, label: t('settings.export'), run: exportPages });
+    items.push({ k: 'import', icon: ICON.upload, label: t('settings.import'), run: importPages });
+  }
+  items.push({ k: 'notify', icon: on ? ICON.bell : ICON.bellOff, label: t('settings.notify'), on, keep: true, run: toggleNotify,
+    value: t(perm === 'unsupported' ? 'settings.unsupported' : perm === 'denied' ? 'settings.blocked' : on ? 'settings.on' : 'settings.off') });
+  items.push({ k: 'lang', icon: ICON.globe, label: t('settings.lang'), value: t('lang.name'), keep: true, run: switchLang });
+  items.push({ k: 'theme', icon: ICON[{ auto: 'auto', light: 'sun', dark: 'moon' }[ui.theme]], label: t('settings.theme'), value: themeValue, keep: true, run: cycleTheme });
+  items.push({ k: 'simple', icon: ICON.list, label: t('settings.simple'), on: simpleView(), keep: true, run: () => setSimple(!simpleView()), value: t(simpleView() ? 'settings.on' : 'settings.off') });
+  items.push({ k: 'card', icon: ICON.page, label: t('settings.card'), on: !ui.hideCard, keep: true, run: () => setCard(!!ui.hideCard), value: t(ui.hideCard ? 'settings.off' : 'settings.on') });
+  items.push({ k: 'tips', icon: ICON.bulb, label: t('settings.tips'), run: () => startTips(true) });
+  items.push({ k: 'keys', icon: ICON.keyboard, label: t('settings.keys'), hint: keyText('keys'), run: openKeys });
+  items.push({ k: 'hide', icon: ICON.sidebar, label: t('settings.hide'), hint: keyText('sidebar'), run: () => setCollapsed(true) });
+  return items;
+}
+let settingsList = [];
+function renderSettings() {
+  const m = $('settingsMenu');
+  if (m.hidden) return;
+  const focused = m.contains(document.activeElement) && document.activeElement.dataset.k;
+  settingsList = settingsItems();
+  m.innerHTML = settingsList.map((it, i) =>
+    `<button role="menuitem" data-k="${it.k}" class="${it.on ? 'on' : ''}${i && (it.k === 'notify' || it.k === 'hide') ? ' sep' : ''}">` +
+    `<span class="mi">${it.icon}</span><span class="ml">${esc(it.label)}</span>` +
+    (it.value ? `<span class="k">${esc(it.value)}</span>` : it.hint ? `<kbd>${esc(it.hint)}</kbd>` : '') + '</button>').join('');
+  if (focused) { const f = m.querySelector(`[data-k="${focused}"]`); if (f) f.focus(); }
+  const r = $('settingsBtn').getBoundingClientRect(); // follows the button (the sidebar changes sides with the language)
+  m.style.top = Math.max(8, r.top - m.offsetHeight - 8) + 'px'; // the button sits at the bottom of the sidebar
+  m.style.left = Math.max(8, Math.min(isRtl() ? r.left : r.right - m.offsetWidth, innerWidth - m.offsetWidth - 8)) + 'px';
+}
+function openSettings() {
+  $('settingsMenu').hidden = false;
+  $('settingsBtn').setAttribute('aria-expanded', 'true');
+  renderSettings();
+  $('settingsMenu').querySelector('button').focus();
+}
+function closeSettings(refocus) {
+  const m = $('settingsMenu');
+  if (m.hidden) return;
+  m.hidden = true;
+  $('settingsBtn').setAttribute('aria-expanded', 'false');
+  if (refocus) $('settingsBtn').focus();
+}
+$('settingsBtn').onclick = () => ($('settingsMenu').hidden ? openSettings() : closeSettings(true));
+$('settingsMenu').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-k]');
+  const it = b && settingsList.find((x) => x.k === b.dataset.k);
+  if (!it) return;
+  if (!it.keep) closeSettings(it.k !== 'hide');
+  it.run();
+});
+$('settingsMenu').addEventListener('keydown', (e) => {
+  const items = [...$('settingsMenu').querySelectorAll('button')];
+  const i = items.indexOf(document.activeElement);
+  const go = (n) => { e.preventDefault(); items[(n + items.length) % items.length].focus(); };
+  if (e.key === 'ArrowDown') go(i + 1);
+  else if (e.key === 'ArrowUp') go(i - 1);
+  else if (e.key === 'Home') go(0);
+  else if (e.key === 'End') go(items.length - 1);
+  else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeSettings(true); }
+  else if (e.key === 'Tab') closeSettings(false);
+});
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#settingsMenu,#settingsBtn')) closeSettings(false); });
+window.addEventListener('resize', () => closeSettings(false));
 
 function applyWidth(w) {
   ui.sidew = Math.round(Math.max(200, Math.min(w, Math.min(560, window.innerWidth * 0.5))));
@@ -1001,6 +1198,8 @@ function setTab(tab) {
   $('sessionsPane').hidden = tab !== 'sessions';
   $('edWrap').hidden = tab !== 'pages';
   applySetupView(tab);
+  if (tab !== 'sessions') endTips();
+  renderSettings(); // Export / Import pages belong to the Pages tab
   tblbar.hidden = true;
   updateBlank();
   if (tab === 'sessions') { renderSessions(); renderEmptyView(); loadSessions(); }
@@ -1037,11 +1236,13 @@ function newTabObj() {
   grid.className = 'pgrid';
   gridsEl.append(grid);
   wireGrid(grid);
-  return { panes: [], shape: [], activePane: null, grid };
+  return { panes: [], shape: [], activePane: null, grid, unread: 0, usedAt: Date.now() };
 }
 function bindTab(i) {
   curTab = i;
   const tb = tabs[i];
+  tb.unread = 0;
+  tb.usedAt = Date.now(); // for "close the oldest tab"
   panes = tb.panes;
   activePane = tb.activePane;
   panesEl = tb.grid;
@@ -1114,6 +1315,7 @@ async function loadSessions() {
   renderEmptyView();
   allPanes().forEach((p) => p.renderHead());
   renderTabs();
+  maybeStartTips();
   if (!SERVER) loadUsage(); // folder mode: appears once the source is ready
 }
 
@@ -1129,6 +1331,12 @@ function connectHtml() {
 }
 
 const isLive = (ms) => Date.now() - ms < 90e3;
+// Each subagent is: done (its meta says finished), bgrun (finished its turn but left background commands running),
+// running (not finished and active in the last 30 min; "live" when it wrote something in the last 90s, otherwise
+// busy in a long command), or stopped.
+const agentState = (x) => (x.finished ? (x.bgRunning ? 'bgrun' : 'done') : isLive(x.mtime) ? 'live' : Date.now() - x.mtime < 30 * 60e3 ? 'busy' : 'stopped');
+// the ones the sidebar always shows and sorts first: writing now, or busy in a long command (or with background commands still running)
+const agentRunning = (x) => ['live', 'busy', 'bgrun'].includes(agentState(x));
 const keyOf = (k) => (k ? `${k.dir}/${k.id}${k.agent ? '/' + k.agent : ''}` : '');
 const shown = (dir, id, agent) => allPanes().some((p) => p.key && p.key.dir === dir && p.key.id === id && (p.key.agent || '') === (agent || ''));
 function findSession(dir, id) {
@@ -1136,9 +1344,12 @@ function findSession(dir, id) {
   return null;
 }
 function agentsOpen(s) {
-  if (allPanes().some((p) => p.key && p.key.id === s.id && p.key.agent)) return true;
-  if (ui.openAgents.includes(s.id)) return true;
-  return s.agents.some((a) => isLive(a.mtime)) && !ui.closedAgents.includes(s.id);
+  return CCPreviewCore.agentsOpenState({
+    closed: ui.closedAgents.includes(s.id),
+    open: ui.openAgents.includes(s.id),
+    shownInPane: allPanes().some((p) => p.key && p.key.id === s.id && p.key.agent),
+    live: s.agents.some((a) => isLive(a.mtime)),
+  });
 }
 function liveCount() {
   const now = Date.now();
@@ -1247,21 +1458,22 @@ function timeBuckets() {
 }
 function renderGroupBtn() {
   const time = ui.groupBy === 'time';
-  const b = $('groupBy');
-  b.innerHTML = time
-    ? '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>'
-    : '<svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
-  b.title = t(time ? 'group.by_time_tip' : 'group.by_project_tip');
-  b.classList.toggle('on', time);
+  $('groupBy').querySelectorAll('[data-g]').forEach((b) => {
+    const on = (b.dataset.g === 'time') === time;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
 }
-$('groupBy').onclick = () => {
-  ui.groupBy = ui.groupBy === 'time' ? 'project' : 'time';
+$('groupBy').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-g]');
+  if (!b || b.dataset.g === (ui.groupBy === 'time' ? 'time' : 'project')) return;
+  ui.groupBy = b.dataset.g;
   saveUi();
   renderGroupBtn();
   toast(t(ui.groupBy === 'time' ? 'group.toast_time' : 'group.toast_project'));
   if (ui.groupBy === 'time' && !dateActive()) { sess.list = null; renderSessions(); }
   loadSessions();
-};
+});
 
 // A colored initial per project (hue from the name) so groups are easy to tell apart at a glance.
 function hueOf(str) { let h = 0; for (const c of str) h = (h * 31 + c.codePointAt(0)) >>> 0; return h % 360; }
@@ -1274,7 +1486,7 @@ function groupHead({ key, title, tip, avatar, count, rows, shut, isStatic, icon 
     ? `<span class="pj-ava icon">${icon}</span>`
     : `<span class="pj-ava" style="--h:${hueOf(avatar)}">${esc((avatar.match(/[\p{L}\p{N}]/u) || ['?'])[0].toUpperCase())}</span>`;
   const sub = [tn('sessions.count', count), last ? ago(last) : ''].filter(Boolean).join(' · ');
-  return `<button type="button" class="proj-name${isStatic ? ' static' : ''}" ${isStatic ? 'tabindex="-1"' : `aria-expanded="${!shut}"`} title="${esc(tip || title)}" data-key="${esc(key)}">` +
+  return `<button type="button" class="proj-name${isStatic ? ' static' : ''}" tabindex="-1" ${isStatic ? '' : `aria-expanded="${!shut}"`} title="${esc(tip || title)}" data-key="${esc(key)}">` +
     ava + `<span class="pj-txt"><span class="pj-title" dir="${textDir(title)}">${esc(title)}</span><span class="pj-sub">${esc(sub)}</span></span>` +
     (asking ? `<span class="pj-badge ask" title="${esc(t('sessions.badge_asking', { n: asking }))}">${asking}</span>` : '') +
     (live ? `<span class="pj-badge live" title="${esc(t('sessions.badge_live', { n: live }))}">${live}</span>` : '') +
@@ -1283,35 +1495,43 @@ function groupHead({ key, title, tip, avatar, count, rows, shut, isStatic, icon 
 
 function sessRow(p, s, now, withProject) {
   const act = activePane && activePane.key;
-  const splitBtn = `<button class="split-btn tab-btn" data-tab title="${esc(t('sessions.tab_tip'))}">${TAB_ICON}</button>` +
-    `<button class="split-btn" data-split title="${esc(t('sessions.split_tip'))}">${SPLIT_ICON}</button>`;
+  const splitBtn = `<button class="split-btn tab-btn" data-tab tabindex="-1"${tipAttrs(t('sessions.tab_tip'), 'list_open:0')}>${TAB_ICON}</button>` +
+    `<button class="split-btn" data-split tabindex="-1"${tipAttrs(t('sessions.split_tip'), 'list_open:2')}>${SPLIT_ICON}</button>`;
   const agents = s.agents || [];
   const live = now - (s.active || s.mtime) < 90e3;
   const on = shown(p.dir, s.id, '');
-  const isAct = on && act && act.id === s.id && !act.agent;
+  const isAct = on && act && act.dir === p.dir && act.id === s.id && !act.agent;
   const pin = isPinned(s);
-  let html = `<div class="sess${on ? ' on' : ''}${isAct ? ' act' : ''}${pin ? ' pinned' : ''}" data-dir="${esc(p.dir)}" data-id="${esc(s.id)}" title="${esc(s.title)}">` +
+  // the one in the active column is "current"; the ones open in other columns or tabs only get a small marker
+  let html = `<div class="sess${on ? ' on' : ''}${isAct ? ' act' : ''}${pin ? ' pinned' : ''}" role="button" tabindex="-1"${isAct ? ' aria-current="true"' : ''} data-dir="${esc(p.dir)}" data-id="${esc(s.id)}" title="${esc(s.title + (on && !isAct ? '\n' + t('sess.is_open') : ''))}">` +
     `<span class="dot${live ? ' live' : ''}"></span><div class="st"><div class="stt" dir="${textDir(s.title)}">${esc(s.title)}</div>` +
     `<div class="sm${live ? ' live' : ''}">${s.state === 'asking' ? `<span class="ask-badge">${t('state.asking')}</span>` : live ? t('state.live') : ago(s.active || s.mtime)}` +
     `${withProject ? ` · <span class="sm-proj">${esc(p.name)}</span>` : ''}</div></div>` +
-    `<span class="row-acts"><button class="pin-btn${pin ? ' on' : ''}" data-pin title="${esc(t(pin ? 'sessions.unpin' : 'sessions.pin'))}">${PIN_ICON}</button>${splitBtn}</span></div>`;
+    `<span class="row-acts"><button class="pin-btn${pin ? ' on' : ''}" data-pin tabindex="-1" title="${esc(t(pin ? 'sessions.unpin' : 'sessions.pin'))}">${PIN_ICON}</button>${splitBtn}</span></div>`;
   if (agents.length) {
     const open = agentsOpen(s);
     const liveA = agents.filter((a) => isLive(a.mtime)).length;
-    html += `<button class="agents-toggle${open ? ' open' : ''}" data-sid="${esc(s.id)}" data-open="${open ? 1 : 0}">${ICON.chev}` +
+    html += `<button class="agents-toggle${open ? ' open' : ''}" tabindex="-1" aria-expanded="${open}" data-sid="${esc(s.id)}" data-open="${open ? 1 : 0}">${ICON.chev}` +
       `<span>${tn('agents.count', agents.length)}</span>` +
       (liveA ? `<span class="live-badge">${t('agents.live', { n: liveA })}</span>` : '') + '</button>';
     if (open) {
-      html += '<div class="agents">' + agents.map((a) => {
+      // running ones first, then the newest; a long list shows the latest few until you ask for all (one open in a pane stays visible)
+      const all = (ui.allAgents || []).includes(s.id);
+      const view = CCPreviewCore.visibleAgents(CCPreviewCore.orderAgents(agents, agentRunning), (a) => agentRunning(a) || shown(p.dir, s.id, a.id), all);
+      html += '<div class="agents">' + view.rows.map((a) => {
         const al = isLive(a.mtime);
         const aon = shown(p.dir, s.id, a.id);
+        const aact = aon && act && act.dir === p.dir && act.id === s.id && act.agent === a.id;
         const name = a.description || 'subagent';
-        const meta = [a.type, a.model, al ? t('state.live_agent') : a.finished ? t('agents.finished_ago', { ago: ago(a.mtime) }) : ago(a.mtime),
-          a.bgRunning && tn('agents.bg_left', a.bgRunning, { n: num(a.bgRunning) })].filter(Boolean).join(' · ');
-        return `<div class="sess agent${aon ? ' on' : ''}" data-dir="${esc(p.dir)}" data-id="${esc(s.id)}" data-agent="${esc(a.id)}" title="${esc(name)}">` +
-          `<span class="dot${al ? ' live' : ''}"></span><div class="st"><div class="stt" dir="${textDir(name)}">${esc(name)}</div>` +
-          `<div class="sm${al ? ' live' : ''}">${esc(meta)}</div></div><span class="row-acts">${splitBtn}</span></div>`;
-      }).join('') + '</div>';
+        const full = al ? t('state.live_agent') : a.finished ? t('agents.finished_ago', { ago: ago(a.mtime) }) : ago(a.mtime);
+        // the row is one line: title, state dot, short time; the type, the model and the full time live in the tooltip
+        const meta = [a.type, a.model, full, a.bgRunning && tn('agents.bg_left', a.bgRunning, { n: num(a.bgRunning) })].filter(Boolean).join(' · ');
+        const sa = CCPreviewCore.shortAgo(a.mtime);
+        return `<div class="sess agent${aon ? ' on' : ''}${aact ? ' act' : ''}" role="button" tabindex="-1"${aact ? ' aria-current="true"' : ''} data-dir="${esc(p.dir)}" data-id="${esc(s.id)}" data-agent="${esc(a.id)}" title="${esc(name + '\n' + meta + (aon && !aact ? '\n' + t('sess.is_open') : ''))}">` +
+          `<span class="dot${al ? ' live' : ''}"></span><div class="stt" dir="${textDir(name)}">${esc(name)}</div>` +
+          `<span class="a-ago${al ? ' live' : ''}" dir="auto">${esc(t('ago.s_' + sa.u, { n: num(sa.n) }))}</span><span class="row-acts">${splitBtn}</span></div>`;
+      }).join('') +
+        (view.can ? `<button class="agents-more" tabindex="-1" data-more-agents="${esc(s.id)}">${all ? t('agents.show_fewer') : t('agents.show_all', { n: num(agents.length) })}</button>` : '') + '</div>';
     }
   }
   return html;
@@ -1327,10 +1547,12 @@ function renderSessions() {
 
   if (!SRC.ready || serverOff || sourceState === 'blocked') {
     $('sessFilters').innerHTML = '';
+    sessList._html = null;
     sessList.innerHTML = connectHtml();
     return;
   }
   if (!sess.list) {
+    sessList._html = null;
     sessList.innerHTML = '<div class="skel"></div><div class="skel"></div><div class="skel"></div><div class="skel"></div>';
     return;
   }
@@ -1381,9 +1603,26 @@ function renderSessions() {
     });
   }
   const emptyMsg = ['live', 'asking', 'open', 'pinned'].includes(qk) ? t('sessions.empty.' + qk) : '';
-  const scroll = sessList.scrollTop;
-  sessList.innerHTML = html || `<div class="empty">${f ? t('sessions.empty.name') : emptyMsg || (dateActive() ? t('sessions.empty.period') : t('sessions.empty.none'))}</div>`;
-  sessList.scrollTop = scroll;
+  if (!html && filtering) { // filters, search or dates left nothing: say so and offer the way back
+    const why = f ? t('sessions.empty.name') : emptyMsg || t('sessions.empty.period');
+    html = `<div class="empty no-match"><strong>${t('sessions.nomatch')}</strong><p>${why}</p><button class="btn" data-clear-filters>${t('sessions.clear_filters')}</button></div>`;
+  }
+  html = html || `<div class="empty">${t('sessions.empty.none')}</div>`;
+  if (html !== sessList._html) { // the list refreshes every few seconds: leave it alone when nothing changed, so focus and a screen reader are not disturbed
+    sessList._html = html;
+    const scroll = sessList.scrollTop;
+    const keep = sessList.contains(document.activeElement) && navKey(document.activeElement.closest(NAV));
+    sessList.innerHTML = html;
+    sessList.scrollTop = scroll;
+    syncRoving();
+    if (keep) { const el = navItems().find((x) => navKey(x) === keep); if (el) el.focus({ preventScroll: true }); }
+  }
+  const ak = !ui.collapsed && ui.tab === 'sessions' && activePane && activePane.key ? keyOf(activePane.key) : '';
+  if (ak && ak !== revealedKey) { // another session became the active one (the very first time is just the page loading: a list you had closed stays closed)
+    revealedKey = ak;
+    revealInSidebar(activePane.key, false, !revealSeen);
+  }
+  if (ak) revealSeen = true;
 }
 
 // collapse / expand every project at once
@@ -1394,10 +1633,10 @@ function updateFoldBtn() {
   const dirs = allDirs();
   const allShut = dirs.length && dirs.every((d) => ui.shut.includes(d));
   const b = $('foldAll');
-  b.innerHTML = allShut
+  b.innerHTML = (allShut
     ? '<svg viewBox="0 0 24 24"><path d="M7 15l5 5 5-5M7 9l5-5 5 5"/></svg>'
-    : '<svg viewBox="0 0 24 24"><path d="M7 20l5-5 5 5M7 4l5 5 5-5"/></svg>';
-  b.title = t(allShut ? 'sessions.unfold' : 'sessions.fold');
+    : '<svg viewBox="0 0 24 24"><path d="M7 20l5-5 5 5M7 4l5 5 5-5"/></svg>') + `<span>${t(allShut ? 'sessions.unfold_short' : 'sessions.fold_short')}</span>`;
+  b.title = b.ariaLabel = t(allShut ? 'sessions.unfold' : 'sessions.fold');
   b.dataset.mode = allShut ? 'open' : 'shut';
 }
 $('foldAll').onclick = () => {
@@ -1511,28 +1750,49 @@ $('sessFilter').addEventListener('keydown', (e) => { if (e.key === 'Escape') { e
 function sessTarget(el) {
   return { dir: el.dataset.dir, id: el.dataset.id, agent: el.dataset.agent || '', title: el.querySelector('.stt').textContent };
 }
+// the three things a row, a menu or the keyboard can do to the list
+function setGroupShut(head, shut) {
+  const grp = head.parentElement, dir = grp.dataset.dir;
+  ui.shut = shut ? [...ui.shut.filter((d) => d !== dir), dir] : ui.shut.filter((d) => d !== dir);
+  grp.classList.toggle('shut', shut);
+  head.setAttribute('aria-expanded', String(!shut));
+  updateFoldBtn(); // keep the collapse-all / expand-all button in sync
+  saveUi();
+}
+function togglePin(id) {
+  ui.pinned = isPinned({ id }) ? ui.pinned.filter((x) => x !== id) : [...(ui.pinned || []), id];
+  saveUi();
+  renderSessions();
+}
+function setAgentsOpen(sid, open) {
+  ui.openAgents = ui.openAgents.filter((x) => x !== sid);
+  ui.closedAgents = ui.closedAgents.filter((x) => x !== sid);
+  (open ? ui.openAgents : ui.closedAgents).push(sid);
+  saveUi();
+  renderSessions();
+}
+function setAllAgents(sid, all) {
+  ui.allAgents = ui.allAgents.filter((x) => x !== sid);
+  if (all) ui.allAgents.push(sid);
+  saveUi();
+  renderSessions();
+}
+// "No sessions match": quick filter back to All, no text, no dates, and the keyboard lands on the list
+function clearFilters() {
+  ui.sessFilter = 'all';
+  $('sessFilter').value = '';
+  saveUi();
+  setDate({ k: 'any', from: '', to: '' });
+  (navItems()[0] || sessList).focus({ preventScroll: true });
+}
 sessList.addEventListener('click', (e) => {
   if (e.target.closest('[data-start]')) return startServer();
   if (e.target.closest('[data-pick]')) return connectFolder(false);
   if (e.target.closest('[data-reconnect]')) return connectFolder(true);
   const pn = e.target.closest('.proj-name:not(.static)');
-  if (pn) {
-    const dir = pn.parentElement.dataset.dir;
-    ui.shut = ui.shut.includes(dir) ? ui.shut.filter((d) => d !== dir) : [...ui.shut, dir];
-    const nowShut = pn.parentElement.classList.toggle('shut');
-    pn.setAttribute('aria-expanded', String(!nowShut));
-    updateFoldBtn(); // keep the collapse-all / expand-all button in sync
-    saveUi();
-    return;
-  }
+  if (pn) { setGroupShut(pn, !pn.parentElement.classList.contains('shut')); return; }
   const pb = e.target.closest('[data-pin]');
-  if (pb) {
-    const id = pb.closest('.sess').dataset.id;
-    ui.pinned = isPinned({ id }) ? ui.pinned.filter((x) => x !== id) : [...(ui.pinned || []), id];
-    saveUi();
-    renderSessions();
-    return;
-  }
+  if (pb) { togglePin(pb.closest('.sess').dataset.id); return; }
   const mb = e.target.closest('[data-more]');
   if (mb) {
     const dir = mb.dataset.more;
@@ -1543,23 +1803,163 @@ sessList.addEventListener('click', (e) => {
     return;
   }
   const at = e.target.closest('.agents-toggle');
-  if (at) {
-    const sid = at.dataset.sid;
-    const wasOpen = at.dataset.open === '1';
-    ui.openAgents = ui.openAgents.filter((x) => x !== sid);
-    ui.closedAgents = ui.closedAgents.filter((x) => x !== sid);
-    (wasOpen ? ui.closedAgents : ui.openAgents).push(sid);
-    saveUi();
-    renderSessions();
+  if (at) { setAgentsOpen(at.dataset.sid, at.dataset.open !== '1'); return; }
+  const am = e.target.closest('[data-more-agents]');
+  if (am) { setAllAgents(am.dataset.moreAgents, !ui.allAgents.includes(am.dataset.moreAgents)); return; }
+  if (e.target.closest('[data-clear-filters]')) return clearFilters();
+  const s = e.target.closest('.sess');
+  if (!s) return;
+  if (e.target.closest('[data-tab]')) openIn(sessTarget(s)); // the row's tab button is a plain click, kept as a visible affordance
+  else openIn(sessTarget(s), { here: e.shiftKey, newPane: !!e.target.closest('[data-split]') || e.ctrlKey || e.metaKey });
+});
+sessList.addEventListener('mousedown', (e) => { if (e.button === 1 && e.target.closest('.sess')) e.preventDefault(); }); // no autoscroll cursor
+sessList.addEventListener('auxclick', (e) => { // middle click = new tab, like Shift+click
+  const s = e.target.closest('.sess');
+  if (s && e.button === 1) { e.preventDefault(); openIn(sessTarget(s)); }
+});
+
+// ---------- the sidebar with the keyboard ----------
+// One tab stop for the whole list (roving tabindex): Tab goes to the current row, Up / Down walk the visible rows and project
+// headers, Enter opens (Shift = new tab, Ctrl = beside), Right / Left open and close a project or a subagent list.
+const sessKeyOf = (el) => `${el.dataset.dir}/${el.dataset.id}${el.dataset.agent ? '/' + el.dataset.agent : ''}`;
+const NAV = '.proj-name:not(.static), .sess, .agents-toggle, .agents-more'; // what the arrow keys walk through
+const navKey = (el) => (!el ? '' : el.matches('.sess') ? 's:' + sessKeyOf(el) : el.matches('.agents-toggle') ? 't:' + el.dataset.sid : el.matches('.agents-more') ? 'm:' + el.dataset.moreAgents : 'h:' + el.parentElement.dataset.dir);
+const navItems = () => [...sessList.querySelectorAll(NAV)].filter((el) => !el.closest('.proj.shut') || el.matches('.proj-name'));
+const sessRows = () => navItems().filter((el) => el.matches('.sess')); // the sessions and subagents you can see, in sidebar order
+let rove = ''; // the row that holds the tab stop
+let revealedKey = ''; // the session whose row the sidebar last scrolled to
+let revealSeen = false; // true once a session was active at least once since the page loaded
+let sideScrolledAt = 0; // when you last scrolled the list yourself
+function syncRoving() {
+  const items = navItems();
+  if (!items.length) return;
+  const cur = items.find((x) => navKey(x) === rove) || sessList.querySelector('.sess.act') || items[0];
+  items.forEach((x) => x.setAttribute('tabindex', x === cur ? '0' : '-1'));
+}
+sessList.addEventListener('focusin', (e) => {
+  if (e.target.matches && e.target.matches(NAV)) { rove = navKey(e.target); syncRoving(); }
+});
+sessList.addEventListener('keydown', (e) => {
+  const el = e.target;
+  if (!el.matches || !el.matches(NAV) || e.altKey || e.metaKey) return;
+  const items = navItems(), i = items.indexOf(el), plain = !e.ctrlKey && !e.shiftKey;
+  const go = (n) => { if (items[n]) items[n].focus(); };
+  const mv = CCPreviewCore.moveIndex(items.length, i, e.key);
+  if (mv >= 0 && plain) { e.preventDefault(); go(mv); return; }
+  if ((e.key === 'Enter' || e.key === ' ') && el.matches('.sess')) {
+    e.preventDefault();
+    openIn(sessTarget(el), { here: e.shiftKey, newPane: e.ctrlKey });
     return;
   }
-  const s = e.target.closest('.sess');
-  if (s) openIn(sessTarget(s), { newTab: !!e.target.closest('[data-tab]') || e.shiftKey, newPane: !!e.target.closest('[data-split]') || e.ctrlKey || e.metaKey });
+  const tk = plain ? CCPreviewCore.treeKey(e.key, isRtl()) : '';
+  if (!tk) return;
+  const expand = tk === 'expand';
+  const parentHead = () => items.slice(0, i).reverse().find((x) => x.matches('.proj-name'));
+  if (el.matches('.agents-toggle')) { // the subagent line: open it, or step into it; close it, or step back to its session
+    const open = el.dataset.open === '1';
+    if (expand && !open) setAgentsOpen(el.dataset.sid, true);
+    else if (expand) go(i + 1);
+    else if (open) setAgentsOpen(el.dataset.sid, false);
+    else go(i - 1);
+  } else if (el.matches('.agents-more')) { // Show all / fewer: Left goes back to the subagent line
+    if (expand) return;
+    go(items.findIndex((x) => x.matches('.agents-toggle') && x.dataset.sid === el.dataset.moreAgents));
+  } else if (el.matches('.proj-name')) { // a project: open it, or step into it; close it
+    const shut = el.parentElement.classList.contains('shut');
+    if (expand && shut) setGroupShut(el, false);
+    else if (expand) go(i + 1);
+    else if (!shut) setGroupShut(el, true);
+  } else if (el.dataset.agent) { // a subagent: Left goes back to its session
+    if (expand) return;
+    go(items.findIndex((x) => x.matches('.sess:not(.agent)') && x.dataset.dir === el.dataset.dir && x.dataset.id === el.dataset.id));
+  } else {
+    const tog = el.nextElementSibling && el.nextElementSibling.matches('.agents-toggle') ? el.nextElementSibling : null;
+    const open = !!tog && tog.dataset.open === '1';
+    if (expand && tog && !open) setAgentsOpen(tog.dataset.sid, true);
+    else if (expand && tog) go(i + 1);
+    else if (!expand && open) setAgentsOpen(tog.dataset.sid, false);
+    else if (!expand && parentHead()) go(items.indexOf(parentHead()));
+    else return;
+  }
+  e.preventDefault();
 });
-sessList.addEventListener('auxclick', (e) => { // middle click = new pane
-  const s = e.target.closest('.sess');
-  if (s && e.button === 1) { e.preventDefault(); openIn(sessTarget(s), { newPane: true }); }
+// from the filter box: Down goes to the first row
+$('sessFilter').addEventListener('keydown', (e) => {
+  if (e.key !== 'ArrowDown' || e.altKey || e.ctrlKey || e.shiftKey || e.metaKey) return;
+  const first = sessRows()[0];
+  if (first) { e.preventDefault(); first.focus(); }
 });
+// right click (or the menu key) on a row
+const sessLink = (el) => location.origin + location.pathname + '#s/' + [el.dataset.dir, el.dataset.id, el.dataset.agent].filter(Boolean).map(encodeURIComponent).join('/');
+sessList.addEventListener('contextmenu', (e) => {
+  const row = e.target.closest('.sess');
+  if (!row) return;
+  e.preventDefault();
+  const target = sessTarget(row), id = row.dataset.id;
+  const items = [
+    { k: 'tab', label: t('sess.m_tab'), hint: keyText('list_open:0'), run: () => openIn(target) },
+    { k: 'open', label: t('sess.m_open'), hint: keyText('list_open:1'), run: () => openIn(target, { here: true }) },
+    { k: 'beside', label: t('sess.m_beside'), hint: keyText('list_open:2'), run: () => openIn(target, { newPane: true }) },
+  ];
+  if (!row.dataset.agent) items.push({ k: 'pin', icon: PIN_ICON, label: t(isPinned({ id }) ? 'sessions.unpin' : 'sessions.pin'), sep: true, run: () => togglePin(id) });
+  items.push({ k: 'copy', icon: ICON.copy, label: t('sess.m_copy'), sep: !!row.dataset.agent, run: async () => toast((await copyText(sessLink(row))) ? t('sess.link_copied') : t('copy.failed')) });
+  const r = row.getBoundingClientRect();
+  openCtx(items, e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : { x: isRtl() ? r.right : r.left + 24, y: r.bottom }, row);
+});
+// the list counts as "being scrolled by you" after a wheel, a touch, a key or a grab of the scrollbar, so a session change does not pull it away
+['wheel', 'touchmove', 'pointerdown'].forEach((ev) => sessList.addEventListener(ev, () => { sideScrolledAt = Date.now(); }, { passive: true }));
+sessList.addEventListener('pointerdown', () => sessList.classList.remove('kbd'), { passive: true });
+sessList.addEventListener('keydown', (e) => { if (/^(Page|Arrow|Home|End)/.test(e.key)) sideScrolledAt = Date.now(); });
+
+// ---------- which row is the session you are in ----------
+const rowFor = (k) => [...sessList.querySelectorAll('.sess')].find((el) => el.dataset.dir === k.dir && el.dataset.id === k.id && (el.dataset.agent || '') === (k.agent || ''));
+// Make the session's row visible: open its project and its subagent list, scroll it into view, never touch the focus.
+// `force` is the "Show in sidebar" command: it also scrolls while you are scrolling, clears the filters that hide the row, and flashes it.
+function revealInSidebar(k, force, loading) {
+  if (k.agent && !loading && ui.closedAgents.includes(k.id)) { // a subagent became the active one: its list opens again (a list you close while it is active stays closed)
+    ui.closedAgents = ui.closedAgents.filter((x) => x !== k.id);
+    saveUi();
+    renderSessions();
+  }
+  let row = rowFor(k);
+  if (!row && force) {
+    $('sessFilter').value = '';
+    Object.assign(ui, { sessFilter: 'all', dateFilter: { k: 'any' } });
+    renderSessions();
+    row = rowFor(k);
+  }
+  if (!row) return false;
+  const grp = row.closest('.proj');
+  if (grp && grp.classList.contains('shut')) {
+    ui.shut = ui.shut.filter((d) => d !== grp.dataset.dir);
+    saveUi();
+    renderSessions();
+    row = rowFor(k);
+  }
+  if (!row) return false;
+  if (force || Date.now() - sideScrolledAt > 2000) row.scrollIntoView({ block: 'nearest' });
+  if (force) { row.classList.remove('flash'); void row.offsetWidth; row.classList.add('flash'); setTimeout(() => row.classList.remove('flash'), 1400); }
+  return true;
+}
+function showInSidebar(pane) {
+  if (!pane.key) return;
+  if (ui.collapsed) setCollapsed(false);
+  if (!revealInSidebar(pane.key, true)) toast(t('side.not_listed'));
+}
+// Alt+Shift+Up / Down: move the keyboard focus to the session above / below, in the order the sidebar shows them. It does not open anything
+// (stepping through sessions must not spawn tabs): Enter opens the one you stopped on.
+function stepSession(d) {
+  if (ui.collapsed) setCollapsed(false);
+  const rows = sessRows(), k = activePane && activePane.key;
+  const at = document.activeElement;
+  const cur = sessList.contains(at) && rows.includes(at) ? rows.indexOf(at)
+    : k ? rows.findIndex((el) => el.dataset.dir === k.dir && el.dataset.id === k.id && (el.dataset.agent || '') === (k.agent || '')) : -1;
+  const n = CCPreviewCore.stepIndex(rows.length, cur, d);
+  if (n < 0 || (n === cur && at === rows[n])) return;
+  sessList.classList.add('kbd'); // show the focus ring even when the last click was a mouse click
+  rows[n].focus({ preventScroll: true });
+  rows[n].scrollIntoView({ block: 'nearest' });
+}
 
 // ---------- line diff for Edit / MultiEdit / Write ----------
 function lineDiff(a, b) {
@@ -1675,20 +2075,19 @@ class Pane {
     this.el.innerHTML =
       '<header class="phead" draggable="true" data-i18n-title="pane.drag_tip"><span class="dot plive"></span>' +
       '<div class="vt"><div class="ptitle" dir="auto"></div><div class="pmeta"></div></div>' +
-      `<button class="icon-btn pgal-btn" data-a="gallery" data-i18n-title="gallery.tip">${ICON.image}<span class="pgal-n" hidden></span></button>` +
-      `<button class="icon-btn" data-a="info" data-i18n-title="info.tip"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg></button>` +
-      `<button class="icon-btn" data-a="search" data-i18n-title="pane.search_tip"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></button>` +
-      `<button class="icon-btn" data-a="width" data-i18n-title="pane.width_tip"><svg viewBox="0 0 24 24"><path d="M3 12h18M7 8l-4 4 4 4M17 8l4 4-4 4"/></svg></button>` +
-      `<button class="icon-btn" data-a="split" data-i18n-title="pane.split_tip">${SPLIT_ICON}</button>` +
-      `<button class="icon-btn" data-a="close" data-i18n-title="pane.close_tip">${ICON.x}</button></header>` +
-      '<div class="pagents" hidden></div>' +
-      '<div class="pbg" hidden></div><div class="pbg-view" hidden></div>' +
+      `<button class="icon-btn pgal-btn" data-a="gallery" data-i18n-title="gallery.tip" data-kbd="gallery">${ICON.image}<span class="pgal-n" hidden></span></button>` +
+      `<button class="icon-btn" data-a="info" data-i18n-title="info.tip" data-kbd="info"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg></button>` +
+      `<button class="icon-btn" data-a="search" data-i18n-title="pane.search_tip" data-kbd="find"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></button>` +
+      `<button class="icon-btn" data-a="more" aria-haspopup="menu" aria-expanded="false" data-i18n-title="pane.more_tip" data-i18n-aria-label="pane.more_tip">${ICON.more}</button>` +
+      `<button class="icon-btn pclose-solo" data-a="close" data-i18n-title="pane.close_tip">${ICON.x}</button></header>` +
+      '<div class="psumcard" hidden></div>' +
+      '<div class="pstrips"><div class="pagents" hidden></div><div class="pbg" hidden></div></div><div class="pbg-view" hidden></div>' +
       '<div class="pinfo" hidden></div>' +
       '<div class="psearch" hidden><div class="ps-row">' +
       '<label class="field ps-field"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input class="ps-q" data-i18n-placeholder="pane.search_ph" autocomplete="off" spellcheck="false"></label>' +
       '<span class="ps-count"></span>' +
-      '<button class="icon-btn" data-s="prev" data-i18n-title="pane.prev"><svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button>' +
-      '<button class="icon-btn" data-s="next" data-i18n-title="pane.next"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>' +
+      '<button class="icon-btn" data-s="prev" data-i18n-title="pane.prev" data-kbd="hit_box:1"><svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button>' +
+      '<button class="icon-btn" data-s="next" data-i18n-title="pane.next" data-kbd="hit_box:0"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>' +
       '<span class="ps-sep"></span>' +
       '<button class="ps-opt" data-opt="case" data-i18n-title="pane.case">Aa</button>' +
       '<button class="ps-opt" data-opt="word" data-i18n-title="pane.word">ab</button>' +
@@ -1700,10 +2099,10 @@ class Pane {
       '<div class="pmain"><div class="pscroll"><div class="ppin" hidden></div><div class="pbody page"></div><div class="pwait" hidden></div></div>' +
       '<aside class="pgallery" hidden></aside>' +
       '<nav class="prail" data-i18n-aria-label="rail.aria"><div class="rail-nav">' +
-      '<button class="icon-btn" data-nav="first" data-i18n-title="rail.first"><svg viewBox="0 0 24 24"><path d="M6 11l6-6 6 6M6 18l6-6 6 6"/></svg></button>' +
-      '<button class="icon-btn" data-nav="prev" data-i18n-title="rail.prev"><svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button>' +
-      '<button class="icon-btn" data-nav="next" data-i18n-title="rail.next"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>' +
-      '<button class="icon-btn" data-nav="last" data-i18n-title="rail.last"><svg viewBox="0 0 24 24"><path d="M6 6l6 6 6-6M6 13l6 6 6-6"/></svg></button>' +
+      '<button class="icon-btn" data-nav="first" data-i18n-title="rail.first" data-kbd="ends:0"><svg viewBox="0 0 24 24"><path d="M6 11l6-6 6 6M6 18l6-6 6 6"/></svg></button>' +
+      '<button class="icon-btn" data-nav="prev" data-i18n-title="rail.prev" data-kbd="msg:0"><svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button>' +
+      '<button class="icon-btn" data-nav="next" data-i18n-title="rail.next" data-kbd="msg:1"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>' +
+      '<button class="icon-btn" data-nav="last" data-i18n-title="rail.last" data-kbd="ends:1"><svg viewBox="0 0 24 24"><path d="M6 6l6 6 6-6M6 13l6 6 6-6"/></svg></button>' +
       '<button class="icon-btn rail-wide" data-nav="wide" data-i18n-title="rail.wide"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h13"/></svg></button>' +
       '</div><div class="rail-count"></div><div class="rail-list"></div></nav></div>' +
       '<button class="btn primary pjump" hidden></button>';
@@ -1720,13 +2119,13 @@ class Pane {
     this.q('.phead').addEventListener('click', (e) => this.onHead(e));
     this.q('.pagents').addEventListener('click', (e) => this.onAgents(e));
     this.q('.pinfo').addEventListener('click', (e) => this.onInfoClick(e));
+    this.q('.psumcard').addEventListener('click', (e) => this.onCardClick(e));
     this.q('.pbg').addEventListener('click', (e) => this.onBg(e));
     this.q('.pagents').addEventListener('input', (e) => this.onStripInput('agents', e, () => this.renderHead()));
     this.q('.pbg').addEventListener('input', (e) => this.onStripInput('bg', e, () => this.renderBg(true)));
     this.q('.pbg-view').addEventListener('click', (e) => this.onBgView(e));
     if (ui.infoOpen) { this.q('.pinfo').hidden = false; this.q('[data-a="info"]').classList.add('on'); }
     this.gal = { items: [], sig: '', f: 'all', pick: false, sel: new Set(), busy: false, sess: '' };
-    if (ui.galleryOpen) { this.q('.pgallery').hidden = false; this.q('[data-a="gallery"]').classList.add('on'); }
     this.q('.pgallery').addEventListener('click', (e) => this.onGallery(e));
     this.q('.pjump').onclick = () => this.toBottom(true);
     this.rail = this.q('.prail');
@@ -1776,6 +2175,7 @@ class Pane {
     enhanceSelect(this.q('.ps-scope'), 'ps-dd');
     this.syncSearchOpts();
     this.body.addEventListener('click', (e) => this.onBody(e));
+    this.body.addEventListener('keydown', (e) => this.onPickKey(e));
     // images load after layout; keep following the bottom if that's where the reader was
     this.body.addEventListener('load', (e) => {
       if (e.target.tagName !== 'IMG') return;
@@ -1949,6 +2349,11 @@ class Pane {
     this.todos = null;
     this.plan = null;
     this.renderPin();
+    this.lastText = null; // { el, text }: Claude's last reply, for the summary card
+    this.loaded = false;
+    this.ready = false; // set when the replay of the whole file is done (see onReady): only later messages are "new"
+    this.cardFilesOpen = false;
+    this.renderCard();
     this.cur = -1;
     if (this.hits && this.hits.length) { this.hits = []; this.hitIndex = -1; this.lastSig = null; paintHighlights(); }
     if (this.rail) { this.q('.rail-list').innerHTML = ''; this.q('.rail-count').textContent = ''; }
@@ -1964,12 +2369,17 @@ class Pane {
     this.gitAt = 0;
     this.title = k.title || '';
     this.restoring = !!restoring;
+    this.gone = false;
+    this.q('.phead').classList.remove('solo');
     this.q('.ptitle').textContent = this.title;
     this.q('.pmeta').textContent = '';
     this.rail.hidden = false;
     this.reset();
     // the Gallery belongs to the session: moving between it and its subagents keeps it
-    if (this.gal.sess !== `${k.dir}/${k.id}`) this.gal = { ...this.gal, items: [], sig: '', f: 'all', sel: new Set(), sess: `${k.dir}/${k.id}` };
+    if (this.gal.sess !== `${k.dir}/${k.id}`) {
+      this.gal = { ...this.gal, items: [], sig: '', f: 'all', sel: new Set(), sess: `${k.dir}/${k.id}` };
+      this.toggleGallery(false); // it opens only when you open it in this pane
+    }
     this.renderGallery();
     this.renderHead();
     if (!SRC.ready || serverOff) return;
@@ -1978,18 +2388,36 @@ class Pane {
       reset: () => this.reset(), // the whole file is replayed on every (re)connect
       events: (ev) => this.append(ev),
       ready: () => this.onReady(),
+      missing: () => this.onMissing(),
     });
+  }
+
+  // the session's file is gone (deleted or moved): say so instead of showing the loading skeleton forever
+  onMissing() {
+    if (this.es) { this.es.close(); this.es = null; }
+    this.restoring = false;
+    this.gone = true;
+    this.q('.phead').classList.add('solo'); // nothing to search or inspect: only Close
+    if (!this.title) this.q('.ptitle').textContent = t('tab.missing');
+    this.rail.hidden = true;
+    this.toggleGallery(false);
+    this.q('.pmeta').textContent = '';
+    this.body.innerHTML = `<div class="vempty-in vgone"><b>${t('pane.gone_title')}</b><p>${t('pane.gone_why')}</p><button class="btn" data-gone-close>${t('pane.gone_close')}</button></div>`;
+    this.body.querySelector('[data-gone-close]').onclick = () => closePane(this);
+    renderTabs();
   }
 
   onReady() {
     const skel = this.body.querySelector('.vskel');
     if (skel) skel.remove();
     const saved = ui.viewScroll[keyOf(this.key)];
+    if (!this.restoring) maybeAskNotify(); // the user opened a session themselves
     // restore where you were reading after a reload; otherwise jump to the latest message
     const restoreMid = typeof saved === 'number' && this.restoring;
     this.scroll.scrollTop = restoreMid ? saved : this.scroll.scrollHeight;
     this.stick = !restoreMid;
     this.restoring = false;
+    this.ready = true;
     this.renderRail();
     if (this.galJump) { const u = this.galJump; this.galJump = null; this.jumpToImage(u); }
   }
@@ -2001,14 +2429,44 @@ class Pane {
     this.el.remove();
   }
 
-  // empty pane: pick a session from the sidebar or a live one here
+  // empty pane (a new tab): search every session, or pick one that is live, waiting for you, or recent
   renderEmpty() {
     this.rail.hidden = true;
+    this.gone = false;
+    this.q('.phead').classList.add('solo');
+    this.toggleGallery(false);
     this.q('.ptitle').textContent = t('pane.empty_title');
     this.q('.pmeta').textContent = t('pane.empty_meta');
     this.q('.plive').classList.remove('live');
     this.q('.pagents').hidden = true;
-    this.body.innerHTML = `<div class="vempty-in"><p>${t('pane.empty_body')}</p>${liveQuickList()}</div>`;
+    this.q('.pbg').hidden = true;
+    if (!this.q('.vn-q')) { // built once, so the search box keeps what was typed while the list refreshes under it
+      this.body.innerHTML = `<div class="vempty-in vnew"><label class="field vn-field"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>` +
+        `<input class="vn-q" placeholder="${esc(t('pane.pick_ph'))}" aria-label="${esc(t('pane.pick_ph'))}" autocomplete="off" spellcheck="false"></label><div class="vn-list"></div></div>`;
+      this.pickQ = '';
+      const qi = this.q('.vn-q');
+      qi.addEventListener('input', () => { this.pickQ = qi.value; this.paintPicker(); });
+    }
+    this.paintPicker();
+  }
+  paintPicker() {
+    const box = this.q('.vn-list');
+    if (!box) return;
+    const { found, live, recent } = CCPreviewCore.emptyPicks(sess.list, this.pickQ, sessLive);
+    const row = ({ p, s }, hot) => {
+      const asking = s.state === 'asking';
+      return `<button class="btn" data-dir="${esc(p.dir)}" data-id="${esc(s.id)}"><span class="dot${asking ? ' ask' : sessLive(s) ? ' live' : ''}"></span><span dir="auto">${esc(s.title)}</span>` +
+        `<span class="count">${esc(p.name)}${hot ? '' : ' · ' + esc(ago(s.active || s.mtime))}</span></button>`;
+    };
+    const group = (label, rows, hot) => (rows.length ? `<div class="vn-h">${esc(label)}</div><div class="quick">${rows.map((r) => row(r, hot)).join('')}</div>` : '');
+    let html = '';
+    if (!sess.list) html = '';
+    else if (found) html = found.length ? group(t('pane.pick_results'), found) : `<p class="vn-none">${t('pane.pick_none')}</p>`;
+    else html = group(t('pane.pick_live'), live, true) + group(t('pane.pick_recent'), recent) || `<p class="vn-none">${t('pane.pick_empty')}</p>`;
+    if (closedTabs.length) html += `<button class="linkbtn vn-reopen" data-reopen>${t('tab.m_reopen')}</button>`;
+    if (box._html === html) return;
+    box._html = html;
+    box.innerHTML = html;
   }
 
   renderHead() {
@@ -2034,15 +2492,13 @@ class Pane {
       if (!this.title) { this.title = s.title; this.q('.ptitle').textContent = this.title; }
     }
     this.renderSummary();
+    this.renderCard();
     this.renderInfo();
     this.renderBg(true);
     // subagents of this session, live ones first: click to open here, Ctrl+click for a new pane
     const agents = (s.agents || []).slice().sort((x, y) => (isLive(y.mtime) - isLive(x.mtime)) || (y.born - x.born));
     if (!agents.length) { bar.hidden = true; return; }
-    // Each subagent is: done (its meta says finished), bgrun (finished its turn but left background commands running),
-    // running (not finished and active in the last 30 min; "live" when it wrote something in the last 90s, otherwise
-    // busy in a long command), or stopped.
-    const stateOf = (x) => (x.finished ? (x.bgRunning ? 'bgrun' : 'done') : isLive(x.mtime) ? 'live' : Date.now() - x.mtime < 30 * 60e3 ? 'busy' : 'stopped');
+    const stateOf = agentState;
     const isRunning = (x) => ['live', 'busy', 'bgrun'].includes(stateOf(x));
     const liveN = agents.filter(isRunning).length;
     const doneN = agents.filter((x) => stateOf(x) === 'done').length;
@@ -2069,12 +2525,11 @@ class Pane {
   onHead(e) {
     const b = e.target.closest('[data-a],[data-parent]');
     if (!b) return;
-    if (b.dataset.parent !== undefined) { this.open({ dir: this.key.dir, id: this.key.id }); afterPaneChange(); return; }
+    if (b.dataset.parent !== undefined) { openIn({ dir: this.key.dir, id: this.key.id }, modsOf(e)); return; }
     const a = b.dataset.a;
     if (a === 'close') closePane(this);
     else if (a === 'bottom') this.toBottom(true);
-    else if (a === 'split') { const p = addPane(); setActive(p); afterPaneChange(); }
-    else if (a === 'width') openWidthMenu(b);
+    else if (a === 'more') openPaneMenu(b, this);
     else if (a === 'info') this.toggleInfo();
     else if (a === 'gallery') this.toggleGallery();
     else if (a === 'search') { if (this.q('.psearch').hidden) this.searchOpen(); else this.searchClose(); }
@@ -2087,21 +2542,28 @@ class Pane {
     const target = b.dataset.agent
       ? { dir: this.key.dir, id: this.key.id, agent: b.dataset.agent, title: b.querySelector('.pa-t').textContent }
       : { dir: this.key.dir, id: this.key.id };
-    if (e.ctrlKey || e.metaKey) openIn(target, { newPane: true });
-    else { this.open(target); afterPaneChange(); }
+    openIn(target, modsOf(e));
   }
 
+  // new-tab picker: Enter opens the first match, Up / Down walk the list
+  onPickKey(e) {
+    if (!e.target.closest('.vnew')) return;
+    const rows = [...this.body.querySelectorAll('.vn-list .quick button')], input = this.q('.vn-q'), i = rows.indexOf(document.activeElement);
+    if (e.key === 'Enter' && e.target === input) { if (rows[0]) { e.preventDefault(); rows[0].click(); } }
+    else if (e.key === 'ArrowDown' && rows.length) { e.preventDefault(); rows[Math.min(i + 1, rows.length - 1)].focus(); }
+    else if (e.key === 'ArrowUp' && i >= 0) { e.preventDefault(); (i ? rows[i - 1] : input).focus(); }
+  }
   async onBody(e) {
+    if (e.target.closest('[data-reopen]')) { reopenClosedTab(); return; }
     const quick = e.target.closest('.quick [data-id]');
-    if (quick) { this.open({ dir: quick.dataset.dir, id: quick.dataset.id, title: quick.querySelector('[dir]').textContent }); afterPaneChange(); return; }
+    if (quick) { openIn({ dir: quick.dataset.dir, id: quick.dataset.id, title: quick.querySelector('[dir]').textContent }, modsOf(e)); return; }
     const shot = e.target.closest('[data-img]');
     if (shot) { e.preventDefault(); lbShow(this.body, [...this.body.querySelectorAll('[data-img]')].indexOf(shot)); return; }
     const oa = e.target.closest('[data-open-agent]');
     if (oa) {
       e.preventDefault(); // don't toggle the <details>
       const target = { dir: this.key.dir, id: this.key.id, agent: oa.dataset.openAgent, title: oa.closest('details.tool').dataset.sum };
-      if (e.ctrlKey || e.metaKey) openIn(target, { newPane: true });
-      else { this.open(target); afterPaneChange(); }
+      openIn(target, modsOf(e));
       return;
     }
     const b = e.target.closest('[data-act]');
@@ -2144,8 +2606,16 @@ class Pane {
       (!shown.length ? `<span class="sx-none">${t('strip.none')}</span>` : '');
     // "+N more" sits before the chips: at the end of a scrolling row it would be off-screen
     const moreBtn = more ? `<button class="chip pa more" data-sx="more" title="${esc(t('strip.all', { n: num(items.length) }))}">${t('strip.more', { n: num(more) })}</button>` : '';
-    const html = `<span class="pa-label"${kind === 'bg' ? ` title="${esc(t('bg.tip'))}"` : ''}>${label}${counts}</span>${tools}${moreBtn}${lead || ''}${body}`;
-    bar.classList.toggle('open', big && u.open);
+    // by default a strip is one small count button; the open / closed choice is one setting for every pane
+    const folded = !ui.stripOpen[kind];
+    const run = items.filter((i) => i.g === 'run').length, bad = items.filter((i) => i.bad).length;
+    const sum = `<button class="pa-fold${run ? ' run' : ''}${bad ? ' bad' : ''}" data-sx="fold" aria-expanded="false" title="${esc(t('strip.show'))}"><span class="pf-l">${label}</span><b class="pf-n">${num(items.length)}</b>` +
+      (run ? `<span class="pf-run">${t(groups[0][2], { n: num(run) })}</span>` : '') + (bad ? `<span class="pf-bad">${t('bg.n_failed', { n: num(bad) })}</span>` : '') + '</button>';
+    const html = folded ? sum
+      : `<button class="icon-btn sx-fold" data-sx="fold" aria-expanded="true" title="${esc(t('strip.hide'))}">${ICON.chevUp}</button>` +
+        `<span class="pa-label"${kind === 'bg' ? ` title="${esc(t('bg.tip'))}"` : ''}>${label}${counts}</span>${tools}${moreBtn}${lead || ''}${body}`;
+    bar.classList.toggle('folded', folded);
+    bar.classList.toggle('open', big && u.open && !folded);
     if (!force && bar._html === html) return;
     bar._html = html;
     const a = document.activeElement, typing = a && a.classList && a.classList.contains('sx-q') && bar.contains(a);
@@ -2157,6 +2627,7 @@ class Pane {
   onStrip(kind, e, repaint) {
     const u = this.stripUi(kind);
     const f = e.target.closest('[data-flt]'), x = e.target.closest('[data-sx]');
+    if (x && x.dataset.sx === 'fold') { setStripOpen(kind, !ui.stripOpen[kind]); this.q(kind === 'bg' ? '.pbg' : '.pagents').querySelector('[data-sx="fold"]')?.focus(); return true; }
     if (f) { u.f = u.f === f.dataset.flt ? '' : f.dataset.flt; u.open = u.open || !!u.f; }
     else if (x) u.open = x.dataset.sx === 'more' ? true : !u.open;
     else return false;
@@ -2203,7 +2674,7 @@ class Pane {
     };
     const group = (e) => ({ running: 'run', done: 'done' }[bgState(e)] || 'other');
     const items = list.slice().sort((a, b) => rank(a) - rank(b) || Date.parse(b.ts || 0) - Date.parse(a.ts || 0)).map((e) => ({
-      g: group(e), hay: [e.desc, e.cmd, e.task].join(' ').toLowerCase(), html: chip(e) }));
+      g: group(e), bad: bgState(e) === 'failed', hay: [e.desc, e.cmd, e.task].join(' ').toLowerCase(), html: chip(e) }));
     this.paintStrip('bg', bar, t('bg.title'), items, [['run', 'live', 'bg.n_run'], ['done', 'done', 'bg.n_done'], ['other', 'done', 'bg.n_other']], '', force);
     bar.hidden = false;
     if (this.bgSel) this.paintBgHead();
@@ -2321,8 +2792,6 @@ class Pane {
     const open = force != null ? force : box.hidden;
     box.hidden = !open;
     this.q('[data-a="gallery"]').classList.toggle('on', open);
-    ui.galleryOpen = open;
-    saveUi();
     if (open) { this.renderGallery(); this.loadImages(); }
   }
   // asks the source for the session's images; `sig` makes an unchanged session cheap (see source.images)
@@ -2445,14 +2914,8 @@ class Pane {
     const here = (this.key.agent || '') === (agent || '');
     if (here) { this.jumpToImage(url); return; }
     const target = { dir: this.key.dir, id: this.key.id, agent: agent || '', title: agent ? this.agentName(agent) : '' };
-    if (e && (e.ctrlKey || e.metaKey)) {
-      const p = openIn(target, { newPane: true });
-      if (p && p.body.querySelector('.vskel')) p.galJump = url; else if (p) p.jumpToImage(url); // still loading, or already open
-      return;
-    }
-    this.galJump = url;
-    this.open(target);
-    afterPaneChange();
+    const p = openIn(target, e ? modsOf(e) : {});
+    if (p && p.body.querySelector('.vskel')) p.galJump = url; else if (p) p.jumpToImage(url); // still loading, or already open
   }
   jumpToImage(url) {
     const el = [...this.body.querySelectorAll('[data-img]')].find((a) => a.getAttribute('href') === url);
@@ -2473,7 +2936,7 @@ class Pane {
   }
   scheduleInfo() {
     if (this.infoT) return;
-    this.infoT = setTimeout(() => { this.infoT = null; this.renderInfo(); this.renderSummary(); this.renderBg(); }, 400);
+    this.infoT = setTimeout(() => { this.infoT = null; this.renderInfo(); this.renderSummary(); this.renderCard(); this.renderBg(); }, 400);
   }
   renderSummary() {
     // compact "model · duration · tokens" next to the title
@@ -2508,14 +2971,59 @@ class Pane {
     const c = e.target.closest('[data-copy]');
     if (c) { copyText(c.dataset.copy).then((ok) => toast(t(ok ? 'info.copied' : 'copy.failed'))); return; }
     const f = e.target.closest('[data-file]');
-    if (f) {
-      // jump to the last edit of that file and open it
-      const edits = [...this.body.querySelectorAll('details.tool')].filter((d) => d.dataset.file === f.dataset.file);
-      const last = edits[edits.length - 1];
-      if (!last) return;
-      for (let d = last; d; d = d.parentElement.closest('details')) d.open = true;
-      this.jumpTo(last);
-    }
+    if (f) this.jumpToFile(f.dataset.file);
+  }
+  // jump to the last edit of that file and open it
+  jumpToFile(file) {
+    const edits = [...this.body.querySelectorAll('details.tool')].filter((d) => d.dataset.file === file);
+    const last = edits[edits.length - 1];
+    if (!last) return;
+    for (let d = last; d; d = d.parentElement.closest('details')) d.open = true;
+    this.jumpTo(last);
+  }
+
+  // ---------- summary card: status, duration, changed files and Claude's last reply, at the top of the pane ----------
+  // Everything comes from what the pane already tracks: stats (trackStats), waiting (renderWait), the sidebar's session / subagent state.
+  cardStatus() {
+    const f = this.key && findSession(this.key.dir, this.key.id);
+    const a = f && this.key.agent ? (f.s.agents || []).find((x) => x.id === this.key.agent) : null;
+    const askCard = Object.values(this.tools || {}).some((el) => el.classList.contains('ask-card') && el.classList.contains('pending'));
+    if (!a && ((f && f.s.state === 'asking') || askCard || !this.q('.pwait').hidden)) return 'asking';
+    if (a) { const st = agentState(a); return st === 'done' ? 'done' : st === 'stopped' ? 'stopped' : 'live'; }
+    if (!f) return 'done';
+    if (isLive(f.s.mtime)) return 'live';
+    // mid-turn but quiet: a long command (like a running subagent), unless it went quiet for over 30 minutes
+    return f.s.state === 'working' ? (Date.now() - f.s.mtime < 30 * 60e3 ? 'live' : 'stopped') : 'done';
+  }
+  renderCard() {
+    const box = this.q('.psumcard');
+    const st = this.stats;
+    if (!box) return;
+    if (!this.key || !this.loaded || ui.hideCard) { box.hidden = true; return; }
+    const status = this.cardStatus();
+    const dur = st.first && st.last > st.first ? fmtDur(st.last - st.first) : '';
+    const nFiles = st.files.size;
+    const reply = this.lastText ? this.lastText.text : '';
+    box.hidden = false;
+    box.innerHTML = `<div class="sc-row"><span class="sc-st ${status}"><i></i>${esc(t(status === 'live' ? 'pane.live' : status === 'asking' ? 'state.asking' : 'card.' + status))}</span>` +
+      (dur ? `<span class="sc-dur" title="${esc(t('info.duration'))}">${esc(dur)}</span>` : '') +
+      (nFiles ? `<button class="sc-files${this.cardFilesOpen ? ' on' : ''}" data-sc="files" aria-expanded="${!!this.cardFilesOpen}">${esc(tn('card.files', nFiles, { n: num(nFiles) }))}${ICON.chevDown}</button>` : '') +
+      `<button class="icon-btn sc-x" data-sc="hide" title="${esc(t('card.hide'))}" aria-label="${esc(t('card.hide'))}">${ICON.x}</button></div>` +
+      (reply ? `<button class="sc-reply" data-sc="reply" dir="auto" title="${esc(t('card.reply_tip'))}">${esc(reply)}</button>`
+        : `<div class="sc-reply none">${esc(t('card.no_reply'))}</div>`) +
+      (nFiles && this.cardFilesOpen ? '<div class="sc-list">' + [...st.files.entries()].map(([file, c]) => {
+        const parts = file.split('/'), name = parts.pop();
+        return `<button class="ifile" data-file="${esc(file)}" title="${esc(file)}"><span class="mono">${esc(name)}</span><small dir="ltr">${esc(parts.slice(-2).join('/'))}</small>${c > 1 ? `<b>×${num(c)}</b>` : ''}</button>`;
+      }).join('') + '</div>' : '');
+  }
+  onCardClick(e) {
+    const f = e.target.closest('[data-file]');
+    if (f) { this.cardFilesOpen = false; this.renderCard(); this.jumpToFile(f.dataset.file); return; }
+    const b = e.target.closest('[data-sc]');
+    if (!b) return;
+    if (b.dataset.sc === 'files') { this.cardFilesOpen = !this.cardFilesOpen; this.renderCard(); }
+    else if (b.dataset.sc === 'hide') { setCard(false); toast(t('card.hidden_toast')); }
+    else if (b.dataset.sc === 'reply' && this.lastText && this.body.contains(this.lastText.el)) this.jumpTo(this.lastText.el);
   }
 
   // ---------- search inside this session ----------
@@ -2723,6 +3231,7 @@ class Pane {
     const unanswered = new Set(Object.keys(tools).filter((id) => tools[id].classList.contains('ask-card') && tools[id].classList.contains('pending')));
     const w = this.waiting && !window.CCPreviewCore.pendingInTranscript(this.waiting, unanswered) ? this.waiting : null;
     box.hidden = !w;
+    this.renderCard();
     if (!w) { box.innerHTML = ''; return; }
     const plan = w.tool === 'ExitPlanMode';
     let h = `<div class="pw-head"><span class="pw-dot"></span><b>${t(plan ? 'wait.plan' : 'wait.question')}</b><small>${t('wait.terminal')} · ${hhmm(new Date(w.at).toISOString())}</small></div>`;
@@ -2818,6 +3327,7 @@ class Pane {
         t.className = 'tool pending';
         t.dataset.name = ev.name;
         t.dataset.sum = ev.sum;
+        t.dataset.id = ev.id;
         if (ev.diff && ev.diff.file) t.dataset.file = ev.diff.file;
         const d = ev.diff ? diffHtml(ev.diff) : null;
         t.innerHTML = `<summary><span class="st-ico"><span class="spin"></span></span><span class="t-name">${esc(ev.name)}</span>` +
@@ -2846,6 +3356,7 @@ class Pane {
         this.pendingUser = null;
         el = document.createElement('div');
         el.className = 'msg ai';
+        if (!ev.update) { const text = window.CCPreviewCore.plainText(ev.text); if (text) this.lastText = { el, text }; }
         el.innerHTML = md(ev.text) + `<div class="msg-actions"><button class="icon-btn" data-act="copy" title="${esc(t('msg.copy_tip'))}">${ICON.copy}</button>` +
           `<button class="icon-btn" data-act="page" title="${esc(t('msg.to_page_tip'))}">${ICON.page}</button></div>`;
         el._raw = ev.text;
@@ -2877,6 +3388,8 @@ class Pane {
       if (el) { frag.append(el); added++; }
     });
     this.body.append(frag);
+    if (this.ready) { const n = evs.filter((ev) => ev.k === 'user' || ev.k === 'text').length; if (n) noteUnread(this, n); }
+    if (!this.loaded) { this.loaded = true; this.renderCard(); } // the first batch shows the card right away, so it doesn't move the scroll later
     if (this.waiting && added) this.renderWait(false); // the transcript may now show that question itself
     touched.forEach((g) => g && updateGroup(g));
     this.scheduleInfo();
@@ -3120,9 +3633,26 @@ function updateGroup(g) {
   const last = tools[tools.length - 1];
   const n = tools.length;
   const status = pending ? '<span class="st-ico"><span class="spin"></span></span>' : bad ? `<span class="st-ico bad">${ICON.x}</span>` : `<span class="st-ico ok">${ICON.check}</span>`;
-  const label = tn('tools.count', n);
-  g.querySelector('summary').innerHTML = `${ICON.chev}${status}<span>${label}</span>` +
-    (last ? `<span class="g-last" dir="auto"><b>${esc(last.dataset.name)}</b> ${esc(last.dataset.sum)}</span>` : '');
+  const plain = simpleView() && digestSentence(tools);
+  g.classList.toggle('plain', !!plain);
+  g.querySelector('summary').innerHTML = plain ? `${ICON.chev}${status}<span class="g-plain" dir="auto">${esc(plain)}</span>`
+    : `${ICON.chev}${status}<span>${tn('tools.count', n)}</span>` +
+      (last ? `<span class="g-last" dir="auto"><b>${esc(last.dataset.name)}</b> ${esc(last.dataset.sum)}</span>` : '');
+}
+// "Read 3 files, edited 1 file, ran 2 commands": the plain-words line of Simple view, from the tool rows of one group
+function digestSentence(tools) {
+  const items = window.CCPreviewCore.toolDigest([...tools].map((d) => ({
+    k: 'tool', name: d.dataset.name, sum: d.dataset.sum, id: d.dataset.id, diff: d.dataset.file ? { file: d.dataset.file } : null,
+  })));
+  const s = items.map(({ k, n }) => tn('digest.' + k, n, { n: num(n) })).join(t('digest.sep'));
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+// One open / closed choice per strip kind for every pane (ui.stripOpen); closed is one small count button
+function setStripOpen(kind, open) {
+  ui.stripOpen[kind] = open;
+  saveUi();
+  allPanes().forEach((p) => { if (kind === 'bg' && !open) p.closeBg(); p.renderHead(); });
 }
 
 // ---------- pane management ----------
@@ -3224,7 +3754,7 @@ document.addEventListener('dragend', () => {
 // A plain mouse wheel over a strip that only scrolls sideways (the subagent chips, the tab bar) scrolls it
 // sideways, so Shift is not needed. A strip with nothing to scroll leaves the wheel to the page.
 document.addEventListener('wheel', (e) => {
-  const strip = e.target.closest && e.target.closest('.pagents, .pbg, #tabbar');
+  const strip = e.target.closest && e.target.closest('.pagents, .pbg, #tabbar, #sessFilters');
   if (!strip || e.ctrlKey || Math.abs(e.deltaX) > Math.abs(e.deltaY) || strip.scrollWidth <= strip.clientWidth) return;
   const rtl = getComputedStyle(strip).direction === 'rtl';
   const d = (e.deltaMode === 1 ? e.deltaY * 32 : e.deltaY) * (rtl ? -1 : 1); // in RTL the end of the strip is at scrollLeft <= 0
@@ -3242,23 +3772,44 @@ const tabLead = (tb, i) => {
   return (act && act.key ? act : ps.find((p) => p.key)) || null;
 };
 let tabsHtml = '';
+let closedTabs = []; // the pane keys of the last 10 closed tabs, newest last: "Reopen closed tab"
+let closingTab = false; // closeTab is emptying the last tab by itself: it has already kept the keys
+const tabKeys = (tb, i) => (i === curTab ? panes : tb.panes).filter((p) => p.key).map((p) => ({ ...p.key, title: p.title }));
+const rememberClosed = (keys) => { closedTabs = CCPreviewCore.pushClosed(closedTabs, keys); };
+// a pane got new messages: count them on its tab when you are looking at another one (cleared when you select it)
+function noteUnread(p, n) {
+  const i = tabs.findIndex((tb) => tb.panes.includes(p));
+  if (i < 0 || i === curTab) return;
+  tabs[i].unread = (tabs[i].unread || 0) + n;
+  renderTabs();
+}
 function renderTabs() {
-  tabbarEl.hidden = tabs.length < 2;
-  if (tabs.length < 2) { tabsHtml = ''; return; }
+  // shown as soon as a session is open (the current tab and "+"), not only with two tabs
+  tabbarEl.hidden = tabs.length < 2 && !tabs.some((tb, i) => (i === curTab ? panes : tb.panes).some((p) => p.key));
+  if (tabbarEl.hidden) { tabsHtml = ''; return; }
+  const fb = { missing: t('tab.missing'), session: t('tab.session') };
   const html = tabs.map((tb, i) => {
     const ps = i === curTab ? panes : tb.panes;
     const lead = tabLead(tb, i);
-    const title = lead ? lead.title || lead.key.id.slice(0, 8) : t('tab.new');
+    const { text, muted } = lead ? CCPreviewCore.tabLabel({ title: lead.title, gone: lead.gone }, fb) : { text: t('tab.new'), muted: false };
+    const f = lead && lead.key && findSession(lead.key.dir, lead.key.id);
     const live = ps.some((p) => p.el.querySelector('.plive.live'));
-    return `<div class="vtab${i === curTab ? ' cur' : ''}" draggable="true" data-i="${i}" title="${esc(title)}"><span class="dot${live ? ' live' : ''}"></span>` +
-      `<span class="vt-t" dir="${textDir(title)}">${esc(title)}</span>${ps.length > 1 ? `<span class="vt-n">${num(ps.length)}</span>` : ''}` +
-      `<button class="vt-x" data-close title="${esc(t('tab.close_tip'))}">${ICON.x}</button></div>`;
-  }).join('') + `<button class="vtab-add" data-add title="${esc(t('tab.add_tip'))}"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>`;
+    const ask = ps.some((p) => p.key && !p.gone && p.cardStatus() === 'asking'); // the same "waiting for you" as the pane and the sidebar
+    const unread = i === curTab ? 0 : tb.unread || 0;
+    return `<div class="vtab${i === curTab ? ' cur' : ''}${muted ? ' gone' : ''}${ask ? ' ask' : ''}" role="tab" aria-selected="${i === curTab}" tabindex="0" draggable="true" data-i="${i}" title="${esc(f ? `${text} · ${f.p.name}` : text)}">` +
+      `<span class="dot${ask ? ' ask' : live ? ' live' : ''}"${ask ? ` title="${esc(t('state.asking'))}"` : ''}></span>` +
+      (lead && lead.key && lead.key.agent ? `<span class="vt-ag" title="${esc(t('tab.agent'))}">${ICON.agent}</span>` : '') +
+      `<span class="vt-t" dir="${textDir(text)}">${esc(text)}</span>${ps.length > 1 ? `<span class="vt-n">${num(ps.length)}</span>` : ''}` +
+      (unread ? `<span class="vt-new" title="${esc(tn('tab.new_msgs', unread, { n: num(unread) }))}">${unread > 99 ? num(99) + '+' : num(unread)}</span>` : '') +
+      `<button class="vt-x" data-close tabindex="-1"${tipAttrs(t('tab.close_tip'), 'closetab')}>${ICON.x}</button></div>`;
+  }).join('') + `<button class="vtab-add" data-add${tipAttrs(t('tab.add_tip'), 'newtab')}><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>`;
   // The list refreshes every few seconds: rebuilding it while a tab is being dragged would cancel the drag,
   // and an unchanged bar is left alone.
   if (dragTab >= 0 || html === tabsHtml) return;
   tabsHtml = html;
+  const focused = tabbarEl.contains(document.activeElement) && document.activeElement.closest('.vtab');
   tabbarEl.innerHTML = html;
+  if (focused) tabbarEl.querySelector(`.vtab[data-i="${focused.dataset.i}"]`)?.focus({ preventScroll: true });
   const cur = tabbarEl.querySelector('.vtab.cur');
   if (cur) cur.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
@@ -3280,12 +3831,14 @@ function addTab(target) {
   if (target) p.open(target); else p.renderEmpty();
   layoutPanes();
   afterPaneChange();
+  if (!target) p.q('.vn-q').focus({ preventScroll: true }); // a new tab starts in its search box
   return p;
 }
 function closeTab(i) {
   const tb = tabs[i];
   if (!tb) return;
-  if (tabs.length === 1) { [...panes].forEach(closePane); return; } // the last tab just empties
+  rememberClosed(tabKeys(tb, i));
+  if (tabs.length === 1) { closingTab = true; [...panes].forEach(closePane); closingTab = false; return; } // the last tab just empties
   const wasCur = i === curTab;
   saveCurTab();
   tb.panes.forEach((p) => p.destroy());
@@ -3295,6 +3848,39 @@ function closeTab(i) {
   paintHighlights();
   layoutPanes();
   afterPaneChange();
+}
+// the sessions of a tab, in a new tab next to the current one (Duplicate, Reopen closed tab); an empty current tab is reused
+function openKeysInTab(keys, shape) {
+  if (!keys.length) return false;
+  if (!(panes.length === 1 && !panes[0].key) && !addTab()) return false;
+  panes[0].open(keys[0]);
+  keys.slice(1).forEach((k) => { const p = new Pane(); panes.push(p); p.open(k); });
+  tabs[curTab].shape = validShape(shape, panes.length) || [];
+  activePane = panes[0];
+  layoutPanes();
+  afterPaneChange();
+  return true;
+}
+function reopenClosedTab() {
+  const keys = closedTabs[closedTabs.length - 1];
+  if (!keys) return;
+  if (openKeysInTab(keys)) closedTabs = closedTabs.slice(0, -1);
+}
+function duplicateTab(i) {
+  const keys = tabKeys(tabs[i], i);
+  if (!keys.length) return;
+  selectTab(i);
+  const shape = tabs[curTab].shape;
+  saveCurTab();
+  if (!addTab()) return;
+  openKeysInTab(keys, shape);
+}
+// "Close other tabs" / "Close tabs to the end": the tab you are on stays on screen unless it is one of the closed ones
+function closeTabs(i, mode) {
+  const keep = tabs[i], cur = tabs[curTab];
+  CCPreviewCore.tabsToClose(tabs.length, i, mode).reverse().forEach((k) => closeTab(k));
+  const j = tabs.indexOf(cur);
+  selectTab(j >= 0 ? j : tabs.indexOf(keep));
 }
 function moveTab(from, to) {
   saveCurTab();
@@ -3319,6 +3905,23 @@ tabbarEl.addEventListener('click', (e) => {
   if (!tab) return;
   if (e.target.closest('[data-close]')) closeTab(+tab.dataset.i);
   else selectTab(+tab.dataset.i);
+});
+tabbarEl.addEventListener('keydown', (e) => {
+  const tab = e.target.classList && e.target.classList.contains('vtab') ? e.target : null;
+  if (tab && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); selectTab(+tab.dataset.i); }
+});
+tabbarEl.addEventListener('contextmenu', (e) => {
+  const tab = e.target.closest('.vtab');
+  if (!tab) return;
+  e.preventDefault();
+  const i = +tab.dataset.i, n = tabs.length, keys = tabKeys(tabs[i], i);
+  openCtx([
+    { k: 'close', label: t('tab.m_close'), hint: keyText('closetab'), run: () => closeTab(i) },
+    { k: 'others', label: t('tab.m_others'), disabled: n < 2, run: () => closeTabs(i, 'others') },
+    { k: 'end', label: t('tab.m_end'), disabled: i >= n - 1, run: () => closeTabs(i, 'end') },
+    { k: 'dup', label: t('tab.m_dup'), disabled: !keys.length || n >= MAX_TABS, sep: true, run: () => duplicateTab(i) },
+    { k: 'reopen', label: t('tab.m_reopen'), hint: keyText('reopentab'), disabled: !closedTabs.length, run: reopenClosedTab },
+  ], { x: e.clientX, y: e.clientY }, tab);
 });
 tabbarEl.addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); }); // no autoscroll cursor
 tabbarEl.addEventListener('auxclick', (e) => {
@@ -3373,6 +3976,7 @@ function setActive(p) {
 }
 function closePane(p) {
   if (panes.length === 1 && tabs.length > 1) { closeTab(curTab); return; } // a tab with nothing in it goes away
+  if (panes.length === 1 && p.key && !closingTab) rememberClosed([{ ...p.key, title: p.title }]); // the tab itself stays, empty
   const i = panes.indexOf(p);
   const tb = tabs[curTab];
   p.destroy();
@@ -3382,15 +3986,25 @@ function closePane(p) {
   layoutPanes();
   afterPaneChange();
 }
-// open a session/subagent in the active pane, or in a new pane next to it
+// Open a session/subagent. Never in place of another one unless asked (opts.here = Shift):
+// already open somewhere -> go there; the active pane is empty -> fill it; otherwise a new tab (opts.newPane = Ctrl: a new column).
+const modsOf = (e) => ({ here: !!e.shiftKey, newPane: !!(e.ctrlKey || e.metaKey) });
 function openIn(target, opts = {}) {
-  if (!opts.restoring) { // a session is open once: if it already is, in any tab or column, go there
-    const there = allPanes().find((x) => sameKey(x, target));
-    if (there) { focusPane(there); return there; }
+  const shownIn = allPanes().find((x) => sameKey(x, target));
+  const d = opts.restoring ? 'here' : CCPreviewCore.openDecision({
+    shownIn: !!shownIn, activeEmpty: !activePane || !activePane.key || activePane.gone, tabsCount: tabs.length, max: MAX_TABS, mods: { here: opts.here, beside: opts.newPane },
+  });
+  if (d === 'focus') { focusPane(shownIn); return shownIn; }
+  if (d === 'newTab') return addTab(target);
+  if (d === 'full') {
+    toastAction(t('tab.max', { n: MAX_TABS }), t('tab.close_oldest'), () => {
+      const i = CCPreviewCore.oldestTab(tabs.map((x) => x.usedAt), curTab);
+      if (i >= 0) { closeTab(i); openIn(target); }
+    });
+    return null;
   }
-  if (opts.newTab && !opts.restoring) { addTab(target); return null; }
   let p = activePane;
-  if (!p || (opts.newPane && p.key)) p = addPane();
+  if (!p || (d === 'beside' && p.key)) p = addPane();
   p.open(target, opts.restoring);
   activePane = p;
   layoutPanes();
@@ -3482,7 +4096,7 @@ function fillCompare() {
   box.querySelector('[data-cm="side"]').textContent = t('gallery.cmp_side');
   box.querySelector('[data-cm="slide"]').textContent = t('gallery.cmp_slide');
   box.querySelector('[data-cm="swap"]').title = t('gallery.cmp_swap');
-  box.querySelector('[data-cm="close"]').title = t('lightbox.close');
+  box.querySelector('[data-cm="close"]').title = withKeys(t('lightbox.close'), 'img_close');
   box.querySelectorAll('[data-cm="side"],[data-cm="slide"]').forEach((b) => b.classList.toggle('on', b.dataset.cm === mode));
   ['a', 'b'].forEach((k, i) => {
     const it = box._pair[i], fig = box.querySelector('.cmp-' + k);
@@ -3797,14 +4411,9 @@ function notify(p, s, what) {
     n.close();
   };
 }
-function renderNotifyBtn() {
-  const b = $('notifyBtn');
-  const on = ui.notify && 'Notification' in window && Notification.permission === 'granted';
-  b.classList.toggle('on', on);
-  b.innerHTML = on ? ICON.bell : ICON.bellOff;
-  b.title = t(on ? 'notify.on_tip' : 'notify.off_tip');
-}
-$('notifyBtn').onclick = async () => {
+const notifyOn = () => !!ui.notify && 'Notification' in window && Notification.permission === 'granted';
+const renderNotifyBtn = () => renderSettings();
+async function toggleNotify() {
   if (!('Notification' in window)) { toast(t('notify.unsupported')); return; }
   if (ui.notify) { ui.notify = false; toast(t('notify.turned_off')); }
   else {
@@ -3814,7 +4423,24 @@ $('notifyBtn').onclick = async () => {
   }
   saveUi();
   renderNotifyBtn();
-};
+  if (!$('notifyAsk').hidden) closeNotifyAsk();
+}
+
+// A small one-time question after the first session is opened; "Allow" is the same as turning notifications on in the menu.
+function maybeAskNotify() {
+  if (ui.notifyAsked || ui.notify || !('Notification' in window) || Notification.permission !== 'default') return;
+  setTimeout(() => {
+    if (ui.notifyAsked || ui.notify || Notification.permission !== 'default') return;
+    $('notifyAsk').hidden = false;
+  }, 1500);
+}
+function closeNotifyAsk() {
+  $('notifyAsk').hidden = true;
+  ui.notifyAsked = true;
+  saveUi();
+}
+$('notifyAllow').onclick = () => { closeNotifyAsk(); toggleNotify(); };
+$('notifyLater').onclick = closeNotifyAsk;
 
 // =====================================================================
 // plan usage: 5-hour session and weekly limits, as recorded by the optional statusline tap
@@ -3853,7 +4479,29 @@ function renderUsage() {
   m.innerHTML = usage
     ? usageRow(t('usage.session'), five) + usageRow(t('usage.week'), week) +
       `<div class="u-foot">${esc(t(stale ? 'usage.stale' : 'usage.updated', { ago: ago(usage.ts) }))}</div>`
-    : `<div class="u-foot" style="margin:0;padding:0;border:0">${t('usage.setup', { cmd: '<code>npx ccpreview usage install</code>' })}</div>`;
+    : `<p class="u-note" dir="auto">${esc(t('usage.setup'))}</p>${setupBoxHtml()}`;
+}
+// "Let Claude set it up": one sentence to paste into Claude Code that installs the waiting-questions hook and the usage tap
+// (npx ccpreview hook install / usage install), plus how to undo it. Shared by the usage popover and the hosted connect card.
+let setupCopied = false; // the "choose ~/.ccpreview afterwards" note stays after the popover redraws
+function setupBoxHtml() {
+  const after = !SERVER && SRC.dataState !== 'ready' && setupCopied ? `<p class="u-note setup-after" dir="auto">${esc(t('setup.after'))}</p>` : '';
+  return `<div class="setup-box"><button class="btn primary" data-setup="do">${ICON.copy}${esc(t('setup.btn'))}</button>${after}` +
+    `<p class="u-note" dir="auto">${esc(t('setup.what'))}</p>` +
+    `<p class="u-note" dir="auto">${esc(t('setup.undo'))} <button class="linkbtn" data-setup="undo">${esc(t('setup.undo_btn'))}</button></p></div>`;
+}
+async function copySetup(undo, btn) {
+  const ok = await copyText(t(undo ? 'setup.undo_sentence' : 'setup.sentence'));
+  toast(t(ok ? 'setup.copied' : 'copy.failed'));
+  if (!ok) return;
+  if (!undo) setupCopied = true;
+  if (btn && !undo) {
+    btn.innerHTML = ICON.check + esc(t('setup.btn_done'));
+    setTimeout(() => { if (btn.isConnected) btn.innerHTML = ICON.copy + esc(t('setup.btn')); }, 1500);
+  }
+  if (!undo && !SERVER && SRC.dataState !== 'ready' && btn && !btn.closest('.setup-box').querySelector('.setup-after')) {
+    btn.insertAdjacentHTML('afterend', `<p class="u-note setup-after" dir="auto">${esc(t('setup.after'))}</p>`);
+  }
 }
 async function loadUsage() {
   if (serverOff || !SRC.ready) return;
@@ -3867,7 +4515,8 @@ function dataConnectHtml() {
   return `<p class="u-note" dir="auto">${esc(t(again ? 'data.connect_again' : 'data.connect_text'))}</p>` +
     `<p class="bgv-dir"><span class="ipath" dir="ltr">~/.ccpreview</span><button class="icopy" data-copy="~/.ccpreview" title="${esc(t('info.copy'))}">${ICON.copy}</button></p>` +
     `<div class="bgv-actions"><button class="btn primary" data-data-connect>${esc(t(again ? 'data.allow' : 'data.pick'))}</button></div>` +
-    `<small class="u-note" dir="auto">${esc(t('data.note'))}</small>`;
+    `<small class="u-note" dir="auto">${esc(t('data.note'))}</small>` +
+    `<div class="u-foot">${setupBoxHtml()}</div>`;
 }
 async function connectData() {
   try {
@@ -3881,7 +4530,9 @@ async function connectData() {
 }
 $('usageMenu').addEventListener('click', (e) => {
   const c = e.target.closest('[data-copy]');
+  const su = e.target.closest('[data-setup]');
   if (c) copyText(c.dataset.copy).then((ok) => toast(t(ok ? 'info.copied' : 'copy.failed')));
+  else if (su) copySetup(su.dataset.setup === 'undo', su);
   else if (e.target.closest('[data-data-connect]')) connectData();
 });
 $('usageBtn').onclick = async (e) => {
@@ -3933,7 +4584,7 @@ $('widthMenu').addEventListener('click', (e) => {
   setContentWidth(b.dataset.w);
   $('widthMenu').hidden = true;
 });
-document.addEventListener('click', (e) => { if (!e.target.closest('#widthMenu,[data-a="width"]')) $('widthMenu').hidden = true; });
+document.addEventListener('click', (e) => { if (!e.target.closest('#widthMenu,#ctxMenu [data-k="width"]')) $('widthMenu').hidden = true; });
 function stepWidth(d) {
   const i = Math.max(0, Math.min(WIDTH_ORDER.length - 1, WIDTH_ORDER.indexOf(ui.contentW) + d));
   setContentWidth(WIDTH_ORDER[i]);
@@ -3941,10 +4592,291 @@ function stepWidth(d) {
 }
 
 // =====================================================================
+// small popup menu shared by the tab bar (right click) and the pane header ("⋯"): items = [{ k, icon?, label, hint?, disabled?, sep?, run }]
+// =====================================================================
+let ctx = { items: [], from: null };
+function openCtx(items, at, from) {
+  closeCtx(false);
+  const m = $('ctxMenu');
+  ctx = { items, from };
+  m.innerHTML = items.map((it) => `<button role="menuitem" data-k="${it.k}"${it.disabled ? ' disabled' : ''}${it.sep ? ' class="sep"' : ''}>` +
+    (it.icon ? `<span class="mi">${it.icon}</span>` : '') + `<span class="ml">${esc(it.label)}</span>${it.hint ? `<kbd>${esc(it.hint)}</kbd>` : ''}</button>`).join('');
+  m.hidden = false;
+  const w = m.offsetWidth, h = m.offsetHeight;
+  const left = at.rect ? (isRtl() ? at.rect.left : at.rect.right - w) : isRtl() ? at.x - w : at.x; // opens toward the end side of where it was asked for
+  const top = at.rect ? at.rect.bottom + 6 : at.y;
+  m.style.left = Math.max(8, Math.min(left, innerWidth - w - 8)) + 'px';
+  m.style.top = Math.max(8, Math.min(top, innerHeight - h - 8)) + 'px';
+  if (from && from.dataset && from.dataset.a === 'more') from.setAttribute('aria-expanded', 'true');
+  (m.querySelector('button:not(:disabled)') || m).focus();
+}
+function closeCtx(refocus) {
+  const m = $('ctxMenu');
+  if (m.hidden) return;
+  m.hidden = true;
+  const from = ctx.from;
+  if (from && from.dataset && from.dataset.a === 'more') from.setAttribute('aria-expanded', 'false');
+  if (refocus && from && from.isConnected) from.focus({ preventScroll: true });
+}
+$('ctxMenu').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-k]');
+  const it = b && !b.disabled && ctx.items.find((x) => x.k === b.dataset.k);
+  if (!it) return;
+  closeCtx(false);
+  it.run();
+});
+$('ctxMenu').addEventListener('keydown', (e) => {
+  const items = [...$('ctxMenu').querySelectorAll('button:not(:disabled)')];
+  const i = items.indexOf(document.activeElement);
+  const go = (n) => { e.preventDefault(); items[(n + items.length) % items.length].focus(); };
+  if (e.key === 'ArrowDown') go(i + 1);
+  else if (e.key === 'ArrowUp') go(i - 1);
+  else if (e.key === 'Home') go(0);
+  else if (e.key === 'End') go(items.length - 1);
+  else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeCtx(true); }
+  else if (e.key === 'Tab') closeCtx(false);
+});
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#ctxMenu,[data-a="more"]')) closeCtx(false); });
+document.addEventListener('contextmenu', (e) => { if (!e.target.closest('#tabbar,#sessList .sess')) closeCtx(false); });
+window.addEventListener('resize', () => closeCtx(false));
+// the pane header keeps search, info and images; split, width and close live here
+function openPaneMenu(btn, pane) {
+  if (!$('ctxMenu').hidden && ctx.from === btn) { closeCtx(true); return; }
+  $('widthMenu').hidden = true;
+  const items = [{ k: 'split', icon: SPLIT_ICON, label: t('pane.m_split'), run: () => { const p = addPane(); setActive(p); afterPaneChange(); } }];
+  if (pane.key) items.push({ k: 'reveal', icon: ICON.sidebar, label: t('pane.m_reveal'), run: () => showInSidebar(pane) });
+  // with three or more columns the text is narrow already and the width setting does nothing
+  if (Number(panesEl.dataset.cols) < 3) items.push({ k: 'width', icon: ICON.width, label: t('pane.m_width', { name: t(WIDTHS[ui.contentW].label) }), hint: keyText('width'), run: () => openWidthMenu(btn) });
+  items.push({ k: 'close', icon: ICON.x, label: t('pane.m_close'), run: () => closePane(pane) });
+  openCtx(items, { rect: btn.getBoundingClientRect() }, btn);
+}
+
+// =====================================================================
+// first-visit tips: four short popovers, each pointing at a place worth knowing about (restart them from Settings)
+// =====================================================================
+const TIP_STEPS = [
+  { k: 'sessions', el: () => sessList.querySelector('.sess:has(.dot.live)') || sessList.querySelector('.sess') },
+  { k: 'asking', el: () => $('sessFilters').querySelector('[data-qf="asking"]') || $('sessFilters').firstElementChild },
+  { k: 'agents', el: () => document.querySelector('.pgrid.cur .pagents .pa-fold') },
+  { k: 'settings', el: () => $('settingsBtn') },
+];
+const tips = { on: false, steps: [], i: 0, n: 0, box: null, prev: null, target: null, pending: false };
+const tipVisible = (el) => {
+  const r = el.getBoundingClientRect();
+  return r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth;
+};
+function tipPlace() {
+  const s = tips.steps[tips.i], el = s && s.el();
+  if (!el || !tipVisible(el)) return;
+  el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  const box = tips.box;
+  const pl = CCPreviewCore.tipPlacement({ rect: el.getBoundingClientRect(), pop: { w: box.offsetWidth, h: box.offsetHeight }, view: { w: innerWidth, h: innerHeight }, rtl: isRtl(), beside: !!el.closest('#side') });
+  box.dataset.side = pl.side;
+  box.style.left = pl.left + 'px';
+  box.style.top = pl.top + 'px';
+  box.style.setProperty('--arrow', pl.arrow + 'px');
+}
+// show the current step, skipping any whose element is not on screen right now
+function tipShow() {
+  if (tips.target) tips.target.classList.remove('tip-on');
+  for (; tips.i < tips.steps.length; tips.i++) {
+    const s = tips.steps[tips.i], el = s.el();
+    if (!el || !tipVisible(el)) continue;
+    const box = tips.box, last = tips.steps.slice(tips.i + 1).every((x) => { const e = x.el(); return !e || !tipVisible(e); });
+    box.querySelector('.tip-step').textContent = t('tips.step', { n: num(++tips.n), total: num(tips.steps.length) });
+    box.querySelector('.tip-text').textContent = t('tips.' + s.k);
+    box.querySelector('[data-tip="skip"]').textContent = t('tips.skip');
+    box.querySelector('[data-tip="next"]').textContent = t(last ? 'tips.done' : 'tips.next');
+    box.setAttribute('aria-label', t('tips.aria'));
+    box.hidden = false;
+    el.classList.add('tip-on');
+    tips.target = el;
+    tipPlace();
+    box.querySelector('[data-tip="next"]').focus({ preventScroll: true });
+    return;
+  }
+  endTips();
+}
+function endTips() {
+  if (!tips.on) return;
+  tips.on = false;
+  if (tips.target) tips.target.classList.remove('tip-on');
+  tips.target = null;
+  tips.box.hidden = true;
+  ui.tipsDone = true;
+  saveUi();
+  const prev = tips.prev;
+  tips.prev = null;
+  if (prev && prev.isConnected && prev.focus) prev.focus({ preventScroll: true }); // back where the keyboard was
+}
+function startTips(force) {
+  if (tips.on || (!force && (ui.tipsDone || ui.tab !== 'sessions'))) return;
+  const steps = TIP_STEPS.filter((s) => { const el = s.el(); return el && tipVisible(el); });
+  if (!steps.length) return;
+  if (!tips.box) {
+    const b = tips.box = document.createElement('div');
+    b.id = 'tip';
+    b.setAttribute('role', 'dialog');
+    b.hidden = true;
+    b.innerHTML = '<span class="tip-arrow"></span><div class="tip-step"></div><p class="tip-text"></p>' +
+      '<div class="tip-btns"><button class="btn" data-tip="skip"></button><button class="btn primary" data-tip="next"></button></div>';
+    b.addEventListener('click', (e) => {
+      const a = e.target.closest('[data-tip]');
+      if (!a) return;
+      if (a.dataset.tip === 'skip') endTips(); else { tips.i++; tipShow(); }
+    });
+    document.body.append(b);
+  }
+  Object.assign(tips, { on: true, steps, i: 0, n: 0, prev: document.activeElement });
+  tipShow();
+}
+// on its own, once: the first time the list has a session in it (not over a dialog, and only while the page is on screen)
+function maybeStartTips() {
+  if (ui.tipsDone || tips.on || tips.pending || ui.tab !== 'sessions' || document.visibilityState !== 'visible') return;
+  if (!(sess.list || []).some((p) => p.sessions.length) || !$('lightbox').hidden || !search.hidden || !$('settingsMenu').hidden) return;
+  tips.pending = true;
+  setTimeout(() => { tips.pending = false; startTips(false); }, 600);
+}
+window.addEventListener('resize', () => { if (tips.on) tipPlace(); });
+document.addEventListener('keydown', (e) => {
+  if (!tips.on) return;
+  if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); endTips(); }
+  else if (e.key === 'Tab') { // two buttons: keep the focus on them while the tip is up
+    const b = [...tips.box.querySelectorAll('button')], i = b.indexOf(document.activeElement);
+    e.preventDefault();
+    b[(i + (e.shiftKey ? -1 : 1) + b.length) % b.length].focus();
+  }
+}, true);
+
+// =====================================================================
+// quick switcher: Ctrl+K / Ctrl+P on the Sessions tab. Every session and subagent, matched by the words of its title.
+// =====================================================================
+const swEl = $('switcher'), swQ = $('swQ'), swList = $('swList');
+const sw = { rows: [], sel: 0, prev: null };
+const swOpen = () => !swEl.hidden;
+const swTarget = ({ p, s, a }) => (a ? { dir: p.dir, id: s.id, agent: a.id, title: a.description || 'subagent' } : { dir: p.dir, id: s.id, title: s.title });
+function swRow({ p, s, a }, i) {
+  const asking = !a && s.state === 'asking', live = a ? isLive(a.mtime) : sessLive(s);
+  const title = a ? a.description || 'subagent' : s.title;
+  const when = asking ? `<span class="ask-badge">${t('state.asking')}</span>` : live ? `<span class="live-badge">${t('state.live')}</span>` : esc(ago(a ? a.mtime : s.active || s.mtime));
+  return `<div class="sw-row${a ? ' agent' : ''}" role="option" id="sw-${i}" data-i="${i}"><span class="dot${asking ? ' ask' : live ? ' live' : ''}"></span>` +
+    `<span class="sw-t" dir="auto">${esc(title)}</span>${a ? `<span class="sw-tag">${t('switch.subagent')}</span>` : ''}<span class="sw-m">${when} · ${esc(p.name)}</span></div>`;
+}
+function paintSwitcher() {
+  const { found, live, recent } = CCPreviewCore.switcherRank(sess.list, swQ.value, sessLive);
+  const groups = found ? [[t('pane.pick_results'), found]] : [[t('pane.pick_live'), live], [t('pane.pick_recent'), recent]];
+  sw.rows = [];
+  let html = '';
+  groups.forEach(([label, rows]) => {
+    if (!rows.length) return;
+    html += `<div class="vn-h" role="presentation">${esc(label)}</div>`;
+    rows.forEach((r) => { html += swRow(r, sw.rows.length); sw.rows.push(r); });
+  });
+  swList.innerHTML = html || `<p class="sw-none">${t(sess.list && sess.list.length ? 'switch.none' : 'pane.pick_empty')}</p>`;
+  swSelect(Math.min(sw.sel, sw.rows.length - 1));
+}
+function swSelect(i) {
+  sw.sel = Math.max(0, i);
+  swList.querySelectorAll('.sw-row').forEach((el) => { const on = +el.dataset.i === sw.sel; el.classList.toggle('sel', on); el.setAttribute('aria-selected', String(on)); });
+  const el = swList.querySelector('.sw-row.sel');
+  if (el) { swQ.setAttribute('aria-activedescendant', el.id); el.scrollIntoView({ block: 'nearest' }); } else swQ.removeAttribute('aria-activedescendant');
+}
+function openSwitcher() {
+  closeCtx(false);
+  closeSettings(false);
+  if (tips.on) endTips();
+  sw.prev = document.activeElement;
+  swQ.value = '';
+  sw.sel = 0;
+  swEl.hidden = false;
+  paintSwitcher();
+  swQ.focus();
+}
+function closeSwitcher(refocus) {
+  if (!swOpen()) return;
+  swEl.hidden = true;
+  swQ.blur(); // a hidden input keeps the focus until the next frame, and would swallow the next key
+  const prev = sw.prev;
+  sw.prev = null;
+  if (refocus && prev && prev.isConnected && prev.focus) prev.focus({ preventScroll: true });
+}
+function chooseSwitch(i, e) {
+  const row = sw.rows[i];
+  if (!row) return;
+  closeSwitcher(true);
+  openIn(swTarget(row), modsOf(e));
+}
+swQ.addEventListener('input', () => { sw.sel = 0; paintSwitcher(); });
+swEl.addEventListener('keydown', (e) => {
+  e.stopPropagation(); // a dialog: the shortcuts behind it stay quiet
+  const k = e.key;
+  if (k === 'Escape') { e.preventDefault(); closeSwitcher(true); }
+  else if (k === 'ArrowDown' || k === 'ArrowUp') { e.preventDefault(); swSelect(CCPreviewCore.moveIndex(sw.rows.length, sw.sel, k)); }
+  else if (k === 'Enter') { e.preventDefault(); chooseSwitch(sw.sel, e); }
+  else if (k === 'Tab') e.preventDefault();
+  else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && ['k', 'p'].includes(k.toLowerCase())) { e.preventDefault(); closeSwitcher(true); }
+});
+swList.addEventListener('click', (e) => { const r = e.target.closest('.sw-row'); if (r) chooseSwitch(+r.dataset.i, e); });
+swList.addEventListener('mousemove', (e) => { const r = e.target.closest('.sw-row'); if (r && +r.dataset.i !== sw.sel) swSelect(+r.dataset.i); });
+swEl.addEventListener('mousedown', (e) => { if (e.target === swEl) { e.preventDefault(); closeSwitcher(true); } });
+
+// =====================================================================
+// the shortcuts sheet (?): draws SHORTCUTS (defined at the top of this file) grouped
+// =====================================================================
+const ksEl = $('keysSheet'), ksQ = $('ksQ'), ksBody = $('ksBody');
+let ksPrev = null;
+const keysOpen = () => !ksEl.hidden;
+function paintKeys() {
+  const groups = SHORTCUTS.map((g) => ({ k: g.k, title: t('keys.g_' + g.k), rows: g.rows.map((r) => ({ keys: r.keys, label: t(r.label) })) }));
+  const shown = CCPreviewCore.filterShortcuts(groups, ksQ.value);
+  ksBody.innerHTML = shown.map((g) => `<div class="ks-g">${esc(g.title)}</div>` + g.rows.map((r) =>
+    `<div class="ks-row"><span class="ks-l">${esc(r.label)}</span><span class="ks-k">${r.keys.map((c) => `<span class="ks-c">${c.map((x) => `<kbd>${esc(x)}</kbd>`).join('')}</span>`).join('')}</span></div>`).join('')).join('') ||
+    `<p class="sw-none">${t('keys.none')}</p>`;
+}
+function openKeys() {
+  if (keysOpen()) return;
+  closeCtx(false);
+  closeSettings(false);
+  closeSwitcher(false);
+  ksPrev = document.activeElement;
+  ksQ.value = '';
+  ksEl.hidden = false;
+  paintKeys();
+  ksQ.focus();
+}
+function closeKeys() {
+  if (!keysOpen()) return;
+  ksEl.hidden = true;
+  ksQ.blur();
+  const prev = ksPrev;
+  ksPrev = null;
+  if (prev && prev.isConnected && prev.focus) prev.focus({ preventScroll: true });
+}
+ksQ.addEventListener('input', paintKeys);
+ksEl.addEventListener('keydown', (e) => {
+  e.stopPropagation();
+  if (e.key === 'Escape') { e.preventDefault(); closeKeys(); }
+  else if (e.key === 'Tab') { // two things to reach: the search box and the close button
+    const els = [ksQ, ksEl.querySelector('[data-ks="close"]')], i = els.indexOf(document.activeElement);
+    e.preventDefault();
+    els[(i + (e.shiftKey ? -1 : 1) + els.length) % els.length].focus();
+  }
+});
+ksEl.addEventListener('click', (e) => { if (e.target.closest('[data-ks="close"]')) closeKeys(); });
+ksEl.addEventListener('mousedown', (e) => { if (e.target === ksEl) { e.preventDefault(); closeKeys(); } });
+
+// =====================================================================
 // keyboard
 // =====================================================================
 document.addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
+  const typing = !!(e.target.closest && e.target.closest('input,textarea,select,[contenteditable]'));
+  if (ui.tab === 'sessions' && e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && (k === 'k' || k === 'p' || e.code === 'KeyK' || e.code === 'KeyP')) {
+    e.preventDefault(); // Ctrl+P must not print
+    swOpen() ? closeSwitcher(true) : openSwitcher();
+    return;
+  }
+  if (e.key === '?' && !e.ctrlKey && !e.altKey && !e.metaKey && !typing && $('lightbox').hidden && !tips.on) { e.preventDefault(); openKeys(); return; }
   if (e.ctrlKey && k === 'k') { e.preventDefault(); search.hidden ? openSearch() : closeSearch(); return; }
   if (e.key === 'Escape' && ui.tab === 'sessions' && $('lightbox').hidden) {
     const open = panes.find((x) => x === activePane && !x.q('.psearch').hidden) || panes.find((x) => !x.q('.psearch').hidden);
@@ -3974,13 +4906,23 @@ document.addEventListener('keydown', (e) => {
     $('sessFilter').select();
     return;
   }
+  if (ui.tab === 'sessions' && e.altKey && !e.ctrlKey && !e.metaKey) {
+    if (e.shiftKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && !typing) { e.preventDefault(); stepSession(e.key === 'ArrowUp' ? -1 : 1); return; }
+    if (!e.shiftKey && e.code === 'KeyT') { e.preventDefault(); addTab(); return; }
+    if (!e.shiftKey && e.code === 'KeyW') { e.preventDefault(); closeTab(curTab); return; }
+    if (e.shiftKey && e.code === 'KeyT') { e.preventDefault(); reopenClosedTab(); return; }
+  }
   if (e.ctrlKey && e.key === '\\') { e.preventDefault(); setCollapsed(!ui.collapsed); }
   else if (e.altKey && (e.key === '1' || e.key === '2')) { e.preventDefault(); setTab(e.key === '1' ? 'pages' : 'sessions'); }
   else if (e.ctrlKey && e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && ui.tab === 'sessions') {
     e.preventDefault();
     stepWidth(e.key === (isRtl() ? 'ArrowLeft' : 'ArrowRight') ? 1 : -1); // wider = toward the start side
   }
-  else if (e.ctrlKey && e.key === 'Enter') { e.preventDefault(); addPage(); }
+  else if (e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && ui.tab === 'sessions' && tabs.length > 1 && CCPreviewCore.tabStep(e.key, isRtl())) {
+    e.preventDefault(); // the arrow points the way the tabs run: next tab on the right in English, on the left in Arabic
+    selectTab((curTab + CCPreviewCore.tabStep(e.key, isRtl()) + tabs.length) % tabs.length);
+  }
+  else if (e.ctrlKey && e.key === 'Enter' && ui.tab === 'pages') { e.preventDefault(); addPage(); }
   else if (e.altKey && e.key === 'ArrowUp' && ui.tab === 'pages') { e.preventDefault(); go(state.cur - 1); }
   else if (e.altKey && e.key === 'ArrowDown' && ui.tab === 'pages') { e.preventDefault(); go(state.cur + 1); }
   else if (ui.tab === 'sessions' && activePane && activePane.key && !e.target.closest('input,[contenteditable]') &&
@@ -4023,12 +4965,11 @@ function restoreTabs(restoring) {
   let cur = Math.max(0, Math.min(ui.vtab || 0, saved.length - 1));
   if (!saved.length) saved = [{ panes: ui.panes || [], shape: ui.shape, active: ui.activePane || 0 }];
   else if (ui.panes && ui.panes.length) saved[cur] = { panes: ui.panes, shape: ui.shape, active: ui.activePane || 0 }; // the URL is the tab being shown
-  // a session is open once: drop copies left by older versions (the same session in several tabs or columns),
-  // keeping the ones in the tab being shown; tabs left empty go
-  const seen = new Set();
+  // drop copies of the same session inside one tab (left by older versions); tabs left empty go
   const uniq = saved.map(() => []);
   const shapes = saved.map(() => []); // the layout, with the dropped copies taken out of their columns
   [cur, ...saved.map((_, i) => i).filter((i) => i !== cur)].forEach((i) => {
+    const seen = new Set(); // a session is open once per tab (Duplicate tab makes a second copy in another tab on purpose)
     const sh = validShape(saved[i].shape, saved[i].panes.length);
     let at = 0;
     (sh || [saved[i].panes.length]).forEach((n, ci) => {
@@ -4066,7 +5007,6 @@ function restoreTabs(restoring) {
   readHash();
   applyWidth(ui.sidew);
   applyTheme();
-  renderLangBtn();
   document.body.classList.toggle('collapsed', !!ui.collapsed);
   try { IS_BRAVE = !!(navigator.brave && (await navigator.brave.isBrave())); } catch (e) {}
   sourceState = await SRC.init();

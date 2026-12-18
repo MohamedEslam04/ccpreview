@@ -599,9 +599,218 @@
     return lines.map((l) => (AR_LETTER.test(l) || !/[A-Za-z]/.test(l) ? 'rtl' : 'ltr'));
   };
 
+  // Markdown -> one plain line of at most max chars (cut on a word boundary), for the summary card.
+  function plainText(md, max = 200) {
+    let s = String(md == null ? '' : md)
+      .replace(/^\s*```.*$/gm, ' ')
+      .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/`([^`]*)`/g, '$1')
+      .replace(/\*{1,3}(?=\S)([^*\n]*?\S)\*{1,3}/g, '$1')
+      .replace(/(^|[\s(])_{1,2}([^_\n]+?)_{1,2}(?=[\s).,;:!?]|$)/g, '$1$2')
+      .replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+[.)])\s+/gm, '')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/[|]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (s.length > max) {
+      const cut = s.slice(0, max);
+      const sp = cut.lastIndexOf(' ');
+      s = (sp > max / 2 ? cut.slice(0, sp) : cut).trimEnd() + '\u2026';
+    }
+    return s;
+  }
+
+  // Simple view: the tool calls of one turn as counts a non-developer can read ("read 3 files, ran a
+  // command"). Files are counted once per path; anything else counts calls. Order is fixed so the
+  // sentence reads the same way every turn. Item: { k, n }.
+  const DIGEST_ORDER = ['read', 'search', 'edit', 'create', 'run', 'web', 'browser', 'agent', 'plan', 'ask', 'other'];
+  function toolKind(name) {
+    name = String(name || '');
+    if (/^(Read|NotebookRead|LS)$/.test(name)) return 'read';
+    if (/^(Grep|Glob|ToolSearch)$/.test(name)) return 'search';
+    if (/^(Edit|MultiEdit|NotebookEdit)$/.test(name)) return 'edit';
+    if (name === 'Write') return 'create';
+    if (/^(Bash|BashOutput|PowerShell|Monitor|KillShell|TaskStop)$/.test(name)) return 'run';
+    if (/^(WebSearch|WebFetch)$/.test(name)) return 'web';
+    if (/^mcp__.*(chrome|browser|playwright|puppeteer)/i.test(name)) return 'browser';
+    if (/^(Task|Agent)$/.test(name)) return 'agent';
+    if (/^(TodoWrite|ExitPlanMode|EnterPlanMode|TaskCreate|TaskUpdate)$/.test(name)) return 'plan';
+    if (name === 'AskUserQuestion') return 'ask';
+    return 'other';
+  }
+  function toolDigest(tools) {
+    const seen = new Map(); // kind -> Set of keys
+    for (const ev of tools || []) {
+      if (!ev || ev.k !== 'tool') continue;
+      const kind = toolKind(ev.name);
+      const file = ev.diff ? ev.diff.file : kind === 'read' ? ev.sum : '';
+      if (!seen.has(kind)) seen.set(kind, new Set());
+      seen.get(kind).add(file && (kind === 'read' || kind === 'edit' || kind === 'create') ? 'f:' + file : 'id:' + (ev.id || seen.get(kind).size));
+    }
+    return DIGEST_ORDER.filter((k) => seen.has(k)).map((k) => ({ k, n: seen.get(k).size }));
+  }
+
+  // First-visit tips: where a popover (pop = {w,h}) goes next to the target's rect inside the window (view = {w,h}).
+  // beside = left or right of the target (toward the main area first), otherwise below it (above when that has no room).
+  // `arrow` is how far along the popover's edge the target's middle is, so the arrow points at it.
+  function tipPlacement({ rect, pop, view, rtl, beside, gap = 12, margin = 8 }) {
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(v, hi));
+    const cx = (rect.left + rect.right) / 2, cy = (rect.top + rect.bottom) / 2;
+    if (beside) {
+      const roomRight = view.w - margin - (rect.right + gap) >= pop.w;
+      const roomLeft = rect.left - gap - margin >= pop.w;
+      const right = rtl ? !roomLeft && roomRight : roomRight || !roomLeft;
+      const top = clamp(cy - pop.h / 2, margin, Math.max(margin, view.h - pop.h - margin));
+      return { side: right ? 'right' : 'left', left: right ? rect.right + gap : rect.left - gap - pop.w, top, arrow: clamp(cy - top, 14, pop.h - 14) };
+    }
+    const below = rect.bottom + gap + pop.h <= view.h - margin || rect.top - gap - pop.h < margin;
+    const left = clamp(cx - pop.w / 2, margin, Math.max(margin, view.w - pop.w - margin));
+    return { side: below ? 'below' : 'above', left, top: below ? rect.bottom + gap : rect.top - gap - pop.h, arrow: clamp(cx - left, 14, pop.w - 14) };
+  }
+
+  // ---------- in-page tabs ----------
+  // The last `max` closed tabs (each an array of pane keys), newest last. Returns a new array; a tab with nothing in it is not kept.
+  function pushClosed(stack, keys, max = 10) {
+    if (!Array.isArray(keys) || !keys.length) return stack;
+    return [...stack, keys].slice(-max);
+  }
+  // Alt+Shift+arrow: +1 next tab, -1 previous, 0 not ours. The arrow that points the way the tabs run goes forward.
+  function tabStep(key, rtl) {
+    if (key !== 'ArrowLeft' && key !== 'ArrowRight') return 0;
+    return (key === 'ArrowRight') !== !!rtl ? 1 : -1;
+  }
+  // which tabs "Close other tabs" / "Close tabs to the end" close, as indexes
+  function tabsToClose(n, i, mode) {
+    return Array.from({ length: n }, (_, k) => k).filter((k) => (mode === 'others' ? k !== i : k > i));
+  }
+  // What a tab calls itself: its title; a session that is gone and was never titled says so instead of showing its id.
+  function tabLabel({ title, gone }, fb) {
+    return { text: title || (gone ? fb.missing : fb.session), muted: !!gone };
+  }
+  // The new-tab screen: with a query, every session whose title matches (newest first); without, the sessions that are
+  // live or waiting for you (waiting first) and the `n` most recent of the others. Rows are { p, s }.
+  function emptyPicks(list, q, isLive, n = 8) {
+    const at = ({ s }) => s.active || s.mtime || 0;
+    const rows = (list || []).flatMap((p) => (p.sessions || []).map((s) => ({ p, s }))).sort((a, b) => at(b) - at(a));
+    q = String(q || '').trim().toLowerCase();
+    if (q) return { found: rows.filter(({ s }) => String(s.title || '').toLowerCase().includes(q)), live: [], recent: [] };
+    const hot = rows.filter(({ s }) => s.state === 'asking' || isLive(s));
+    hot.sort((a, b) => (b.s.state === 'asking') - (a.s.state === 'asking'));
+    return { found: null, live: hot, recent: rows.filter((r) => !hot.includes(r)).slice(0, n) };
+  }
+
+  // Is a session's subagent list open in the sidebar? What you closed stays closed; what you opened, a subagent shown in a pane, or a live subagent keeps it open.
+  function agentsOpenState({ closed, open, shownInPane, live }) {
+    if (closed) return false;
+    return !!(open || shownInPane || live);
+  }
+
+  // ---------- sidebar: subagent rows ----------
+  // Running subagents first (newest first), then the rest, newest first. Returns a new list.
+  function orderAgents(agents, isRunning) {
+    return [...agents].sort((a, b) => (isRunning(b) - isRunning(a)) || (b.mtime - a.mtime));
+  }
+  // Which of the ordered subagents to draw: every running one, and at most `max` of the others until the list is expanded.
+  // can = there is something to fold or unfold (a "Show all" / "Show fewer" button); hidden = how many are left out now.
+  function visibleAgents(ordered, isRunning, expanded, max = 5) {
+    const idle = ordered.filter((a) => !isRunning(a)).length;
+    const can = idle > max;
+    if (expanded || !can) return { rows: ordered, hidden: 0, can };
+    let n = 0;
+    return { rows: ordered.filter((a) => isRunning(a) || ++n <= max), hidden: idle - max, can };
+  }
+  // "33m", "5h", "3d": the unit and the number, so each language writes it its own way. A clock a little ahead counts as now.
+  function shortAgo(ms, now = Date.now()) {
+    const s = (now - ms) / 1000;
+    if (s < 60) return { u: 'now', n: 0 };
+    if (s < 3600) return { u: 'm', n: Math.floor(s / 60) };
+    if (s < 86400) return { u: 'h', n: Math.floor(s / 3600) };
+    return { u: 'd', n: Math.floor(s / 86400) };
+  }
+
+  // ---------- quick switcher, sidebar keyboard, shortcuts sheet ----------
+  // For matching: lower case, no Arabic vowel marks or tatweel, one alef and one ya, so "اصلاح" finds "إصلاح".
+  function norm(s) {
+    return String(s || '').toLowerCase().replace(/[\u064B-\u065F\u0670\u0640]/g, '').replace(/[\u0622\u0623\u0625]/g, '\u0627').replace(/\u0649/g, '\u064A');
+  }
+  // The quick switcher. No query: the same picks as the new-tab screen. A query: every session AND subagent whose title
+  // (or project name) has all the words, in any order. A title that starts with a word ranks above one that only contains
+  // it, then the newest. Rows are { p, s, a } (a is the subagent, or null).
+  function switcherRank(list, q, isLive, n = 40) {
+    const words = norm(q).split(/\s+/).filter(Boolean);
+    if (!words.length) return emptyPicks(list, '', isLive);
+    const rows = [];
+    (list || []).forEach((p) => (p.sessions || []).forEach((s) => {
+      rows.push({ p, s, a: null, title: s.title, at: s.active || s.mtime || 0, bonus: 0.1 });
+      (s.agents || []).forEach((a) => rows.push({ p, s, a, title: a.description || 'subagent', extra: [a.type, a.model].join(' '), at: a.mtime || 0, bonus: 0 }));
+    }));
+    const out = [];
+    rows.forEach((r) => {
+      const title = norm(r.title), other = norm(`${r.p.name} ${r.extra || ''}`), tw = title.split(/[\s\-_/.:]+/);
+      let score = r.bonus;
+      for (const w of words) {
+        if (title.startsWith(w)) score += 4;
+        else if (tw.some((x) => x.startsWith(w))) score += 3;
+        else if (title.includes(w)) score += 2;
+        else if (other.includes(w)) score += 1;
+        else return;
+      }
+      out.push({ p: r.p, s: r.s, a: r.a, score, at: r.at });
+    });
+    out.sort((x, y) => (y.score - x.score) || (y.at - x.at));
+    return { found: out.slice(0, n).map(({ p, s, a }) => ({ p, s, a })), live: [], recent: [] };
+  }
+  // Up / Down / Home / End between n rows: the new index, or -1 when the key is not a movement key.
+  function moveIndex(n, i, key) {
+    if (!n) return -1;
+    if (key === 'Home') return 0;
+    if (key === 'End') return n - 1;
+    if (key === 'ArrowDown') return Math.min(n - 1, i + 1);
+    if (key === 'ArrowUp') return Math.max(0, i - 1);
+    return -1;
+  }
+  // Alt+Shift+Up / Down: the row before / after the current one (d = -1 / 1), stopping at the ends. No current row (i = -1): Down starts at the top, Up at the bottom.
+  function stepIndex(n, i, d) {
+    if (!n) return -1;
+    if (i < 0) return d > 0 ? 0 : n - 1;
+    return Math.max(0, Math.min(n - 1, i + d));
+  }
+  // Left / Right on a group: the arrow toward the end of the line opens it, the other closes it (mirrored in RTL).
+  function treeKey(key, rtl) {
+    if (key !== 'ArrowLeft' && key !== 'ArrowRight') return '';
+    return (key === 'ArrowRight') !== !!rtl ? 'expand' : 'collapse';
+  }
+  // The shortcuts sheet's search: groups [{ k, title, rows: [{ keys: [[...], ...], label }] }] cut down to the rows whose label or keys contain every word typed.
+  function filterShortcuts(groups, q) {
+    const words = norm(q).split(/\s+/).filter(Boolean);
+    if (!words.length) return groups;
+    return groups.map((g) => ({ ...g, rows: g.rows.filter((r) => {
+      const hay = norm(`${r.label} ${r.keys.map((c) => c.join(' ')).join(' ')}`);
+      return words.every((w) => hay.includes(w));
+    }) })).filter((g) => g.rows.length);
+  }
+
+  // Where an opened session goes: 'focus' (it is already open somewhere: go there), 'here' (the active pane is empty, or Shift: replace it),
+  // 'beside' (Ctrl: a new column), 'newTab' (the default: never in place of another session), 'full' (a new tab is wanted but there is no room).
+  function openDecision({ shownIn, activeEmpty, tabsCount, max, mods = {} }) {
+    if (shownIn) return 'focus';
+    if (activeEmpty) return 'here';
+    if (mods.beside) return 'beside';
+    if (mods.here) return 'here';
+    return tabsCount >= max ? 'full' : 'newTab';
+  }
+  // The tab to close to make room: the one used longest ago (`used` = a time per tab), never the current one; -1 when there is no other.
+  function oldestTab(used, cur) {
+    let best = -1;
+    used.forEach((u, i) => { if (i !== cur && (best < 0 || u < used[best])) best = i; });
+    return best;
+  }
+
   return {
     PER_PROJECT, EDGE_BYTES, META_CONCURRENCY, META_V, convert, toolEvent, toolSummary, textOf, cleanPrompt, stripReminders,
     updateMeta, listSessions, cmdPaths, locateTasks, openBg, bgRunning, exitedText, BG_STALE, parsePending, parseUsage, edgeLines, mapLimit, packMeta, unpackMeta, splitLines, safeDir, safeId, basename, pendingInTranscript, textDir, preDirs,
-    imageState, scanImages, mergeImages, crc32, zipStore,
+    imageState, scanImages, mergeImages, crc32, zipStore, plainText, toolKind, toolDigest, tipPlacement, pushClosed, tabStep, tabsToClose, tabLabel, emptyPicks, agentsOpenState, orderAgents, visibleAgents, shortAgo,
+    openDecision, oldestTab, norm, switcherRank, moveIndex, stepIndex, treeKey, filterShortcuts,
   };
 });

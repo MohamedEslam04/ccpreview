@@ -798,3 +798,353 @@ test('zipStore: a valid stored archive (checked by unzip when available)', () =>
     assert.strictEqual(out, '001_you.png:010203|صورة.txt:' + Buffer.from('hello').toString('hex'));
   } finally { require('fs').rmSync(f, { force: true }); }
 });
+
+test('plainText: markdown becomes a short plain sentence', () => {
+  const md = '## Done\n\nI **fixed** the `parse()` bug in [the loader](http://x.io) and added _tests_.\n\n- one\n- two\n\n```js\nconst a = 1;\n```\n\n> quoted | cell';
+  assert.strictEqual(core.plainText(md), 'Done I fixed the parse() bug in the loader and added tests. one two const a = 1; quoted cell');
+});
+
+test('plainText: cuts at the limit on a word boundary with an ellipsis', () => {
+  const out = core.plainText('alpha beta gamma delta epsilon', 14);
+  assert.strictEqual(out, 'alpha beta…');
+  assert.strictEqual(core.plainText('short', 14), 'short');
+});
+
+test('plainText: Arabic text and empty input', () => {
+  assert.strictEqual(core.plainText('**خلّصت** التعديل في `app.js`'), 'خلّصت التعديل في app.js');
+  assert.strictEqual(core.plainText(''), '');
+  assert.strictEqual(core.plainText(undefined), '');
+});
+
+const tool = (name, extra) => Object.assign({ k: 'tool', id: name + Math.random(), name, sum: '' }, extra);
+
+test('toolDigest: counts files once per path and keeps a fixed order', () => {
+  const d = core.toolDigest([
+    tool('Bash', { sum: 'run tests' }),
+    tool('Read', { sum: '/a.js' }),
+    tool('Read', { sum: '/a.js' }),
+    tool('Read', { sum: '/b.js' }),
+    tool('Edit', { diff: { file: '/a.js', edits: [] } }),
+    tool('MultiEdit', { diff: { file: '/a.js', edits: [] } }),
+    tool('Write', { diff: { file: '/c.js', write: true, edits: [] } }),
+    tool('Grep', { sum: 'foo' }),
+  ]);
+  assert.deepStrictEqual(d, [{ k: 'read', n: 2 }, { k: 'search', n: 1 }, { k: 'edit', n: 1 }, { k: 'create', n: 1 }, { k: 'run', n: 1 }]);
+});
+
+test('toolDigest: web, browser, agents, plan, questions and unknown tools', () => {
+  const d = core.toolDigest([
+    tool('WebSearch'), tool('WebFetch'), tool('mcp__claude-in-chrome__computer'), tool('Agent'), tool('Task'),
+    tool('TodoWrite'), tool('AskUserQuestion'), tool('mcp__linear__get_issue'),
+    { k: 'text', text: 'not a tool' },
+  ]);
+  assert.deepStrictEqual(d, [{ k: 'web', n: 2 }, { k: 'browser', n: 1 }, { k: 'agent', n: 2 }, { k: 'plan', n: 1 }, { k: 'ask', n: 1 }, { k: 'other', n: 1 }]);
+});
+
+test('toolDigest: empty input', () => {
+  assert.deepStrictEqual(core.toolDigest([]), []);
+  assert.deepStrictEqual(core.toolDigest(undefined), []);
+});
+
+
+// ---------- first-visit tips: where the popover goes ----------
+const VIEW = { w: 1000, h: 700 };
+const POP = { w: 280, h: 120 };
+const box = (left, top, w, h) => ({ left, top, right: left + w, bottom: top + h });
+
+test('tipPlacement: below the target, centred, with the arrow under its middle', () => {
+  const p = core.tipPlacement({ rect: box(400, 100, 100, 30), pop: POP, view: VIEW });
+  assert.strictEqual(p.side, 'below');
+  assert.strictEqual(p.top, 130 + 12);
+  assert.strictEqual(p.left, 450 - 140);
+  assert.strictEqual(p.arrow, 140);
+});
+
+test('tipPlacement: above the target when there is no room below', () => {
+  const p = core.tipPlacement({ rect: box(400, 640, 100, 30), pop: POP, view: VIEW });
+  assert.strictEqual(p.side, 'above');
+  assert.strictEqual(p.top, 640 - 12 - 120);
+});
+
+test('tipPlacement: never leaves the window, and the arrow still points at the target', () => {
+  const p = core.tipPlacement({ rect: box(2, 100, 20, 20), pop: POP, view: VIEW });
+  assert.strictEqual(p.left, 8);
+  assert.strictEqual(p.arrow, 14); // clamped to the rounded corner, not off the edge
+  const q = core.tipPlacement({ rect: box(970, 100, 20, 20), pop: POP, view: VIEW });
+  assert.strictEqual(q.left, 1000 - 280 - 8);
+});
+
+test('tipPlacement beside: goes toward the main area (right in LTR, left in RTL)', () => {
+  const ltr = core.tipPlacement({ rect: box(20, 300, 200, 40), pop: POP, view: VIEW, beside: true });
+  assert.strictEqual(ltr.side, 'right');
+  assert.strictEqual(ltr.left, 220 + 12);
+  assert.strictEqual(ltr.top, 320 - 60);
+  assert.strictEqual(ltr.arrow, 60);
+  const rtl = core.tipPlacement({ rect: box(780, 300, 200, 40), pop: POP, view: VIEW, beside: true, rtl: true });
+  assert.strictEqual(rtl.side, 'left');
+  assert.strictEqual(rtl.left, 780 - 12 - 280);
+});
+
+test('tipPlacement beside: flips to the other side when the first has no room, and clamps vertically', () => {
+  const p = core.tipPlacement({ rect: box(800, 690, 150, 30), pop: POP, view: VIEW, beside: true });
+  assert.strictEqual(p.side, 'left');
+  assert.strictEqual(p.top, 700 - 120 - 8);
+  assert.ok(p.arrow <= 120 - 14);
+});
+
+// ---------- in-page tabs ----------
+test('pushClosed: keeps the last 10 closed tabs, newest last, and ignores a tab with nothing in it', () => {
+  let st = [];
+  for (let i = 0; i < 12; i++) st = core.pushClosed(st, [{ dir: 'd', id: 's' + i }]);
+  assert.strictEqual(st.length, 10);
+  assert.strictEqual(st[0][0].id, 's2');
+  assert.strictEqual(st[9][0].id, 's11');
+  assert.strictEqual(core.pushClosed(st, []), st);
+  assert.strictEqual(core.pushClosed(st, null), st);
+});
+
+test('pushClosed: does not change the stack it was given', () => {
+  const a = [[{ dir: 'd', id: 'x' }]];
+  const b = core.pushClosed(a, [{ dir: 'd', id: 'y' }]);
+  assert.strictEqual(a.length, 1);
+  assert.strictEqual(b.length, 2);
+});
+
+test('tabStep: the arrow that points the way the tabs run switches to the next tab', () => {
+  assert.strictEqual(core.tabStep('ArrowRight', false), 1);
+  assert.strictEqual(core.tabStep('ArrowLeft', false), -1);
+  assert.strictEqual(core.tabStep('ArrowLeft', true), 1); // in RTL the next tab is on the left
+  assert.strictEqual(core.tabStep('ArrowRight', true), -1);
+  assert.strictEqual(core.tabStep('ArrowUp', false), 0);
+});
+
+test('tabsToClose: others, or everything after this tab', () => {
+  assert.deepStrictEqual(core.tabsToClose(5, 2, 'others'), [0, 1, 3, 4]);
+  assert.deepStrictEqual(core.tabsToClose(5, 2, 'end'), [3, 4]);
+  assert.deepStrictEqual(core.tabsToClose(5, 4, 'end'), []);
+  assert.deepStrictEqual(core.tabsToClose(1, 0, 'others'), []);
+});
+
+test('tabLabel: a title when known; a missing session without a title says so, never its id', () => {
+  const fb = { missing: 'Missing session', session: 'Session' };
+  assert.deepStrictEqual(core.tabLabel({ title: 'Fix login', gone: false }, fb), { text: 'Fix login', muted: false });
+  assert.deepStrictEqual(core.tabLabel({ title: 'Fix login', gone: true }, fb), { text: 'Fix login', muted: true });
+  assert.deepStrictEqual(core.tabLabel({ title: '', gone: true }, fb), { text: 'Missing session', muted: true });
+  assert.deepStrictEqual(core.tabLabel({ title: '', gone: false }, fb), { text: 'Session', muted: false });
+});
+
+const mkList = () => [
+  { dir: 'a', name: 'shop', sessions: [
+    { id: '1', title: 'Fix the login bug', mtime: 100, state: 'idle' },
+    { id: '2', title: 'Add dark mode', mtime: 500, state: 'asking' },
+    { id: '3', title: 'Login page copy', mtime: 300, state: 'idle' },
+  ] },
+  { dir: 'b', name: 'blog', sessions: Array.from({ length: 10 }, (_, i) => ({ id: 'b' + i, title: 'Post ' + i, mtime: 1000 + i, state: 'idle' })) },
+];
+const idsOf = (rows) => rows.map(({ s }) => s.id);
+
+test('emptyPicks: live and waiting first (waiting on top), then the 8 most recent of the rest', () => {
+  const r = core.emptyPicks(mkList(), '', (s) => s.id === '1');
+  assert.deepStrictEqual(idsOf(r.live), ['2', '1']);
+  assert.strictEqual(r.found, null);
+  assert.deepStrictEqual(idsOf(r.recent), ['b9', 'b8', 'b7', 'b6', 'b5', 'b4', 'b3', 'b2']);
+  assert.ok(!idsOf(r.recent).includes('2')); // a session is listed once
+});
+
+test('emptyPicks: a search matches titles of every session, newest first', () => {
+  const r = core.emptyPicks(mkList(), '  LOGIN ', () => false);
+  assert.deepStrictEqual(idsOf(r.found), ['3', '1']);
+  assert.deepStrictEqual(r.live, []);
+  assert.deepStrictEqual(r.recent, []);
+  assert.deepStrictEqual(core.emptyPicks(mkList(), 'zzz', () => false).found, []);
+});
+
+test('emptyPicks: no list yet', () => {
+  const r = core.emptyPicks(null, '', () => false);
+  assert.deepStrictEqual([r.live, r.recent, r.found], [[], [], null]);
+});
+
+test('agentsOpenState: a list you closed stays closed, whatever is open in a pane or live', () => {
+  const st = (o) => core.agentsOpenState({ closed: false, open: false, shownInPane: false, live: false, ...o });
+  assert.strictEqual(st({ closed: true, shownInPane: true, live: true }), false);
+  assert.strictEqual(st({ closed: true, live: true }), false);
+});
+
+test('agentsOpenState: opened by you, a subagent open in a pane, or a live subagent keeps it open; otherwise closed', () => {
+  const st = (o) => core.agentsOpenState({ closed: false, open: false, shownInPane: false, live: false, ...o });
+  assert.strictEqual(st({ open: true }), true);
+  assert.strictEqual(st({ shownInPane: true }), true);
+  assert.strictEqual(st({ live: true }), true);
+  assert.strictEqual(st({}), false);
+});
+
+// ---------- quick switcher, sidebar keyboard, shortcuts sheet ----------
+const mkAgentList = () => [
+  { dir: 'a', name: 'shop', sessions: [
+    { id: '1', title: 'Fix the login bug', mtime: 100, state: 'idle', agents: [{ id: 'x1', description: 'Review login form', type: 'reviewer', mtime: 900 }] },
+    { id: '2', title: 'Add dark mode', mtime: 500, state: 'asking' },
+    { id: '3', title: 'إصلاح شاشة الدخول', mtime: 300, state: 'idle' },
+  ] },
+  { dir: 'b', name: 'blog', sessions: [{ id: 'b1', title: 'Write the intro', mtime: 700, state: 'idle' }] },
+];
+const refsOf = (rows) => rows.map(({ s, a }) => (a ? s.id + '/' + a.id : s.id));
+
+test('switcherRank: an empty query is the new-tab picks (live and waiting, then recent)', () => {
+  const r = core.switcherRank(mkAgentList(), '  ', (s) => s.id === 'b1');
+  assert.deepStrictEqual(idsOf(r.live), ['2', 'b1']);
+  assert.deepStrictEqual(idsOf(r.recent), ['3', '1']);
+  assert.strictEqual(r.found, null);
+});
+
+test('switcherRank: a query searches sessions and their subagents, every word must match', () => {
+  const found = (q) => refsOf(core.switcherRank(mkAgentList(), q, () => false).found);
+  assert.deepStrictEqual(found('login').sort(), ['1', '1/x1']);
+  assert.deepStrictEqual(found('fix bug'), ['1']); // words in any order, not next to each other
+  assert.deepStrictEqual(found('bug fix'), ['1']);
+  assert.deepStrictEqual(found('zzz'), []);
+});
+
+test('switcherRank: a title that starts with the word beats one that only contains it, then newest first', () => {
+  const list = [{ dir: 'a', name: 'p', sessions: [
+    { id: 'old', title: 'Login page', mtime: 1 }, { id: 'mid', title: 'Fix login', mtime: 5 }, { id: 'new', title: 'Login bug', mtime: 9 },
+  ] }];
+  assert.deepStrictEqual(refsOf(core.switcherRank(list, 'login', () => false).found), ['new', 'old', 'mid']);
+});
+
+test('switcherRank: the project name matches too, Arabic ignores diacritics and alef forms', () => {
+  assert.deepStrictEqual(refsOf(core.switcherRank(mkAgentList(), 'blog', () => false).found), ['b1']);
+  assert.deepStrictEqual(refsOf(core.switcherRank(mkAgentList(), 'اصلاح', () => false).found), ['3']); // إ -> ا
+  assert.deepStrictEqual(refsOf(core.switcherRank(mkAgentList(), 'الدُخول', () => false).found), ['3']); // a vowel mark is ignored
+});
+
+test('switcherRank: no list yet, and a cap on the results', () => {
+  assert.deepStrictEqual(core.switcherRank(null, 'x', () => false).found, []);
+  const big = [{ dir: 'a', name: 'p', sessions: Array.from({ length: 50 }, (_, i) => ({ id: 's' + i, title: 'task ' + i, mtime: i })) }];
+  assert.strictEqual(core.switcherRank(big, 'task', () => false, 8).found.length, 8);
+});
+
+test('moveIndex: arrows, Home and End move the focus between rows and stop at the ends', () => {
+  assert.strictEqual(core.moveIndex(5, 2, 'ArrowDown'), 3);
+  assert.strictEqual(core.moveIndex(5, 2, 'ArrowUp'), 1);
+  assert.strictEqual(core.moveIndex(5, 4, 'ArrowDown'), 4);
+  assert.strictEqual(core.moveIndex(5, 0, 'ArrowUp'), 0);
+  assert.strictEqual(core.moveIndex(5, 2, 'Home'), 0);
+  assert.strictEqual(core.moveIndex(5, 2, 'End'), 4);
+  assert.strictEqual(core.moveIndex(5, 2, 'a'), -1); // not a movement key
+  assert.strictEqual(core.moveIndex(0, 0, 'ArrowDown'), -1);
+});
+
+test('stepIndex: the previous / next row from where you are; with no current row Down starts at the top and Up at the bottom', () => {
+  assert.strictEqual(core.stepIndex(4, 1, 1), 2);
+  assert.strictEqual(core.stepIndex(4, 1, -1), 0);
+  assert.strictEqual(core.stepIndex(4, 3, 1), 3);
+  assert.strictEqual(core.stepIndex(4, 0, -1), 0);
+  assert.strictEqual(core.stepIndex(4, -1, 1), 0);
+  assert.strictEqual(core.stepIndex(4, -1, -1), 3);
+  assert.strictEqual(core.stepIndex(0, -1, 1), -1);
+});
+
+test('treeKey: the arrow toward the end of the line opens a group, the other closes it; mirrored in RTL', () => {
+  assert.strictEqual(core.treeKey('ArrowRight', false), 'expand');
+  assert.strictEqual(core.treeKey('ArrowLeft', false), 'collapse');
+  assert.strictEqual(core.treeKey('ArrowLeft', true), 'expand');
+  assert.strictEqual(core.treeKey('ArrowRight', true), 'collapse');
+  assert.strictEqual(core.treeKey('ArrowUp', false), '');
+});
+
+test('filterShortcuts: keeps the groups and rows that match the query in their label or their keys', () => {
+  const groups = [
+    { k: 'a', title: 'Sessions', rows: [{ keys: [['Ctrl', 'K']], label: 'Quick switcher' }, { keys: [['Alt', 'T']], label: 'New tab' }] },
+    { k: 'b', title: 'Reading', rows: [{ keys: [['Home']], label: 'First message' }] },
+  ];
+  assert.deepStrictEqual(core.filterShortcuts(groups, '').map((g) => g.k), ['a', 'b']);
+  assert.deepStrictEqual(core.filterShortcuts(groups, 'switch')[0].rows.length, 1);
+  assert.deepStrictEqual(core.filterShortcuts(groups, 'alt t').map((g) => g.k), ['a']); // keys count: "alt t"
+  assert.deepStrictEqual(core.filterShortcuts(groups, 'first').map((g) => g.k), ['b']);
+  assert.deepStrictEqual(core.filterShortcuts(groups, 'nothing'), []);
+});
+
+// ---------- where an opened session goes ----------
+const od = (o) => core.openDecision({ shownIn: false, activeEmpty: false, tabsCount: 2, max: 10, mods: {}, ...o });
+
+test('openDecision: a session that is already open is never opened twice, whatever the modifiers', () => {
+  assert.strictEqual(od({ shownIn: true }), 'focus');
+  assert.strictEqual(od({ shownIn: true, mods: { here: true } }), 'focus');
+  assert.strictEqual(od({ shownIn: true, mods: { beside: true } }), 'focus');
+  assert.strictEqual(od({ shownIn: true, tabsCount: 10 }), 'focus');
+});
+
+test('openDecision: by default a session opens in a new tab, never in place of another session', () => {
+  assert.strictEqual(od({}), 'newTab');
+  assert.strictEqual(od({ tabsCount: 9 }), 'newTab');
+});
+
+test('openDecision: an empty (or missing) active pane is filled instead of leaving an empty tab behind', () => {
+  assert.strictEqual(od({ activeEmpty: true }), 'here');
+  assert.strictEqual(od({ activeEmpty: true, tabsCount: 10 }), 'here');
+  assert.strictEqual(od({ activeEmpty: true, mods: { beside: true } }), 'here'); // nothing to go beside
+});
+
+test('openDecision: Shift replaces the active pane, Ctrl goes beside it', () => {
+  assert.strictEqual(od({ mods: { here: true } }), 'here');
+  assert.strictEqual(od({ mods: { here: true }, tabsCount: 10 }), 'here');
+  assert.strictEqual(od({ mods: { beside: true } }), 'beside');
+  assert.strictEqual(od({ mods: { beside: true }, tabsCount: 10 }), 'beside');
+});
+
+test('openDecision: at the tab limit a new tab is not silently replaced by something else', () => {
+  assert.strictEqual(od({ tabsCount: 10 }), 'full');
+  assert.strictEqual(od({ tabsCount: 11 }), 'full');
+});
+
+test('oldestTab: the tab used longest ago, never the current one', () => {
+  assert.strictEqual(core.oldestTab([30, 10, 20], 0), 1);
+  assert.strictEqual(core.oldestTab([30, 10, 20], 1), 2);
+  assert.strictEqual(core.oldestTab([5, 10, 20], 0), 1); // the oldest is the current one: the next oldest goes
+  assert.strictEqual(core.oldestTab([5], 0), -1);
+});
+
+// ---------- sidebar: subagent order, how many to show, short time ----------
+test('orderAgents: running first (newest first), then the rest newest first; the input is not changed', () => {
+  const list = [
+    { id: 'a', mtime: 10, run: false }, { id: 'b', mtime: 50, run: false },
+    { id: 'c', mtime: 20, run: true }, { id: 'd', mtime: 40, run: true },
+  ];
+  const copy = JSON.parse(JSON.stringify(list));
+  assert.deepStrictEqual(core.orderAgents(list, (a) => a.run).map((a) => a.id), ['d', 'c', 'b', 'a']);
+  assert.deepStrictEqual(list, copy);
+});
+
+test('visibleAgents: running are always shown, at most 5 of the rest, until you expand', () => {
+  const mk = (n, run, base) => Array.from({ length: n }, (_, i) => ({ id: `${run ? 'r' : 'x'}${i}`, mtime: base - i, run }));
+  const ordered = core.orderAgents([...mk(2, true, 1000), ...mk(10, false, 500)], (a) => a.run);
+  const folded = core.visibleAgents(ordered, (a) => a.run, false);
+  assert.strictEqual(folded.rows.length, 7); // 2 running + 5
+  assert.strictEqual(folded.rows.filter((a) => a.run).length, 2);
+  assert.strictEqual(folded.hidden, 5);
+  assert.strictEqual(folded.can, true);
+  const open = core.visibleAgents(ordered, (a) => a.run, true);
+  assert.strictEqual(open.rows.length, 12);
+  assert.strictEqual(open.hidden, 0);
+  assert.strictEqual(open.can, true); // "show fewer" is possible
+});
+
+test('visibleAgents: a short list has no button; exactly 5 not running is not cut', () => {
+  const six = Array.from({ length: 5 }, (_, i) => ({ id: String(i), mtime: i, run: false }));
+  const r = core.visibleAgents(six, (a) => a.run, false);
+  assert.deepStrictEqual([r.rows.length, r.hidden, r.can], [5, 0, false]);
+  const seven = Array.from({ length: 6 }, (_, i) => ({ id: String(i), mtime: i, run: false }));
+  const r2 = core.visibleAgents(seven, (a) => a.run, false);
+  assert.deepStrictEqual([r2.rows.length, r2.hidden, r2.can], [5, 1, true]);
+});
+
+test('shortAgo: now, minutes, hours, days', () => {
+  const now = 1e12;
+  assert.deepStrictEqual(core.shortAgo(now - 20e3, now), { u: 'now', n: 0 });
+  assert.deepStrictEqual(core.shortAgo(now + 5e3, now), { u: 'now', n: 0 }); // a clock a little ahead
+  assert.deepStrictEqual(core.shortAgo(now - 33 * 60e3, now), { u: 'm', n: 33 });
+  assert.deepStrictEqual(core.shortAgo(now - 59 * 60e3 - 59e3, now), { u: 'm', n: 59 });
+  assert.deepStrictEqual(core.shortAgo(now - 3600e3, now), { u: 'h', n: 1 });
+  assert.deepStrictEqual(core.shortAgo(now - 5 * 3600e3, now), { u: 'h', n: 5 });
+  assert.deepStrictEqual(core.shortAgo(now - 3 * 864e5, now), { u: 'd', n: 3 });
+});
