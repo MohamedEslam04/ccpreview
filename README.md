@@ -25,12 +25,23 @@ npx ccpreview
 
 ### Follow sessions live
 - Sessions update as Claude Code writes them, with a "Live" marker and a count of new messages when you're scrolled up.
-- Session list grouped by project or by day, with filters: live, waiting for you, open, pinned, a date range and a title search.
+- Session list grouped by project or by day (the "By project | By day" switch), with filters on one line: live, waiting for you, open, pinned, a date range and a title search. When nothing matches, "Clear filters" resets them.
 - Up to 12 sessions side by side: stack panes in a column and the view scrolls down when they don't fit. Drag a pane's header to move it beside, above or below another one (like VS Code).
-- Tabs: open a session in its own tab at full size (the tab button on a row, or Shift+click). Each tab keeps its own layout, tabs can be dragged to reorder, and they come back after a reload.
-- Desktop notifications when a session finishes or is waiting for your answer.
+- Clicking a session opens it in its own tab, so it never replaces the one you are reading. A session that is already open takes you to its tab, and an empty tab is filled. Shift+click opens it in place of the current one, Ctrl+click beside it. Right-click a session for the same choices, pin and copy link.
+- `Ctrl+K` opens a quick switcher: type part of a title and press Enter. In the sidebar, the session you are reading has an accent bar and the list scrolls to it; sessions open in other tabs have a small dot. The pane's `⋯` menu has "Show in sidebar".
+- Every menu item and button that has a shortcut shows it, and `?` lists them all.
+- Tabs: the tab bar shows as soon as a session is open. Each tab keeps its own layout, tabs can be dragged to reorder, and they come back after a reload.
+  - A tab shows an orange dot when its session is waiting for you, a count of new messages while you are on another tab, a mark for a subagent, and "Missing session" for one that was deleted or moved.
+  - Right-click a tab to close it, close the others, close the tabs after it, duplicate it or reopen a closed tab. `Alt+Shift+Left` / `Alt+Shift+Right` move between tabs, `Alt+T` opens one, `Alt+W` closes it and `Alt+Shift+T` reopens the last closed one.
+  - A new tab (`+`) has a search box, the live and waiting sessions and the 8 most recent ones.
+- A session's header keeps search, info and images in view; split, width and close are in its `⋯` menu.
+- The first visit shows four short tips (Settings, Show tips, brings them back).
+- Desktop notifications when a session finishes or is waiting for your answer. The first time you open a session, ccpreview offers to turn them on with one click.
+- A session that was deleted or moved says so, with a button to close it, instead of loading forever.
 
 ### Read what happened
+- A summary card at the top of each session: whether it is live, waiting for you, done or stopped, how long it ran, the files it changed (click one to jump to its last edit) and Claude's last reply. Close it with its × and bring it back from Settings.
+- **Simple view** (Settings): each run of tool calls reads as one plain sentence, like "Read 3 files, edited 2 files, ran a command", with the details one click away. It is on by default on the hosted page and off with `npx ccpreview`.
 - Messages rendered as markdown: tables, code, lists. Pasted screenshots show inline.
 - Code blocks have a toolbar (copy, wrap long lines, flip direction) whose header stays pinned while you scroll a long block.
 - Tool calls grouped per turn, with the command or file in the summary and the full output one click away.
@@ -43,12 +54,12 @@ npx ccpreview
 ![A file diff and the subagent calls inside a turn](https://raw.githubusercontent.com/MohamedEslam04/ccpreview/main/docs/screenshots/diff.png)
 
 ### Subagents
-- A subagents bar per session: each agent's task, type and state (running, done, stopped), and one click to open its own transcript.
-- Subagents also appear under their session in the sidebar.
+- A subagents bar per session, folded into one button with the count and how many are running until you open it (the choice is remembered): each agent's task, type and state (running, done, stopped), and one click to open its own transcript.
+- Subagents also appear under their session in the sidebar, one line each (title, state, how long ago; type and model in the tooltip). Running ones come first, then the latest 5 and "Show all". Click the "subagents" line to open or close the list; it stays the way you left it.
 - With many subagents the bar shows the first six and a "+N more" button. Open it to wrap them all over several rows, filter by state (running, done, stopped) or search by name.
 
 ### Background commands and watchers
-- A Background bar per session lists every command Claude left running (`run_in_background` Bash calls and Monitor watchers) with its state: running, done, failed or stopped.
+- A Background bar per session, folded the same way into a button with its count, lists every command Claude left running (`run_in_background` Bash calls and Monitor watchers) with its state: running, done, failed or stopped.
 - Click one for the full command, the files it writes and reads (taken from the command text, so a path held in a variable is missed), and the live tail of its output (the last 64 KB, refreshed every two seconds while it runs).
 - The output comes from the file Claude Code writes under your temp folder (`claude-<uid>/<project>/<session>/tasks/<task>.output`). `npx ccpreview` reads it for you. On the hosted page the Background view asks you once to choose that folder (it shows the exact path, usually `/tmp/claude-<uid>`); the access is read-only and the browser remembers it. Long lists fold and filter like the subagents bar.
 
@@ -64,7 +75,7 @@ Press `i` or the info button for a panel with:
 ![The session info panel: context size, mode and effort, tokens and git status](https://raw.githubusercontent.com/MohamedEslam04/ccpreview/main/docs/screenshots/info.png)
 
 ### Images
-- **Gallery** (the image button in a session's header, or `G`): every image of the session and all its subagents in one panel, without opening each subagent. Pasted screenshots, browser screenshots, and the tool or subagent that took each one, newest first, updating live while subagents work.
+- **Gallery** (the image button in a session's header, or `G`; it opens only in the pane you open it in): every image of the session and all its subagents in one panel, without opening each subagent. Pasted screenshots, browser screenshots, and the tool or subagent that took each one, newest first, updating live while subagents work.
   - Filter by source: the main session or one subagent. Each subagent chip in the bar also shows how many images it took.
   - The arrow on an image opens the message it came from, switching to the subagent if needed (Ctrl+click: in a new pane).
   - Select images (the check button, or Ctrl+click), then compare two side by side or with a slider, or download them. One image downloads as is, several as one `.zip` whose file names carry the order, time and source.
@@ -74,6 +85,9 @@ Press `i` or the info button for a panel with:
 - English and Arabic UI, picked from your browser language, with a toggle.
 - Each paragraph and line takes the direction of the language most of it is written in, so a line of English inside an Arabic message reads left to right, and the other way round.
 - Light and dark themes.
+
+### Settings
+The gear at the bottom of the sidebar opens one menu with a name and the current value on every item: notifications, language, theme, Simple view, the summary card and hiding the sidebar. On the Pages tab it also has export and import.
 
 ![ccpreview in Arabic with the dark theme](https://raw.githubusercontent.com/MohamedEslam04/ccpreview/main/docs/screenshots/arabic-dark.png)
 
@@ -154,6 +168,8 @@ On Linux, systemd socket activation starts ccpreview the first time you open `ht
 
 Claude Code writes a question (`AskUserQuestion`) or a plan to approve (`ExitPlanMode`) to the transcript only after you answer it, so a viewer cannot show one that is still waiting. A small Claude Code hook can. It is off by default and ccpreview works the same without it.
 
+No terminal needed: wherever ccpreview shows the hook or the usage gauge as not set up, the **Let Claude set it up** button copies one sentence. Paste it into Claude Code and Claude runs both installs below for you. The same place has the sentence that removes them.
+
 ```sh
 npx ccpreview hook install     # add the hook
 npx ccpreview hook status      # installed or not, and where
@@ -184,24 +200,60 @@ npx ccpreview usage uninstall   # put your original statusLine back
 
 ## Keyboard shortcuts
 
+Press `?` in the app to see this list, searchable and in your language. Menus and button tooltips show the same keys.
+
+### Sessions and tabs
+
 | Keys | Action |
 | --- | --- |
-| `/` | Focus the session filter (sessions tab) |
-| `Ctrl+F`, `F3` | Search in the active session; `F3` / `Shift+F3` step to the next / previous hit |
-| `Enter`, `Shift+Enter` | Next / previous hit while the search box is focused |
-| `Esc` | Close search, lightbox or menus |
-| `Home`, `End` | Jump to the first / last message in the active session |
-| `Alt+Up`, `Alt+Down` | Previous / next message in the active session (sessions tab); previous / next page (notes tab) |
-| `Ctrl+Alt+Left`, `Ctrl+Alt+Right` | Change the content width |
+| `Ctrl+K`, `Ctrl+P` | Jump to any session (quick switcher) |
+| `Enter`, `Shift+Enter`, `Ctrl+Enter` | In the quick switcher: open (new tab) / open here / beside |
+| `Alt+Shift+↑`, `Alt+Shift+↓` | Move to the previous / next session in the sidebar (Enter opens it) |
+| `Alt+T` | New tab |
+| `Alt+Shift+T` | Reopen the last closed tab |
+| `Alt+W` | Close this tab |
+| `Alt+Shift+←`, `Alt+Shift+→` | Previous / next tab |
+| `/` | Filter the session list |
+| `↑`, `↓` | Move between sessions in the sidebar (press Tab to get into the list) |
+| `Enter`, `Shift+Enter`, `Ctrl+Enter` | In the sidebar list: open (new tab) / open here / beside |
+| `←`, `→` | Close / open a project or its subagents |
 | `Ctrl+\` | Hide or show the sidebar |
-| `Alt+1`, `Alt+2` | Notes tab / sessions tab |
-| `Ctrl+K` | Search notes pages |
-| `Ctrl+Enter` | New notes page |
-| `Ctrl+Shift+V` | Paste as plain text (skips the table and markdown conversion) |
-| `Left`, `Right` | Next / previous image in the lightbox |
-| `i` | Show or hide the session info panel |
-| `g` | Show or hide the Gallery (every image of the session and its subagents) |
-| `+`, `-`, `0`, `1` | Zoom in, zoom out, fit, actual size in the image viewer |
+| `Alt+1`, `Alt+2` | Notes tab / Sessions tab |
+| `?` | Show this list |
+| `Esc` | Close a menu, a search box or this list |
+
+### Reading a session
+
+| Keys | Action |
+| --- | --- |
+| `Ctrl+F` | Search in the session |
+| `F3`, `Shift+F3` | Next / previous match |
+| `Enter`, `Shift+Enter` | Next / previous match (in the search box) |
+| `Home`, `End` | First / last message |
+| `Alt+↑`, `Alt+↓` | Previous / next message |
+| `i` | Show or hide the session info |
+| `g` | Show or hide the Gallery (all images) |
+| `Ctrl+Alt+←`, `Ctrl+Alt+→` | Change the text width |
+
+### Images
+
+| Keys | Action |
+| --- | --- |
+| `←`, `→` | Previous / next image |
+| `+`, `-` | Zoom in / out |
+| `0` | Fit to the screen |
+| `1` | Actual size (100%) |
+| `i` | Show or hide the image details |
+| `Esc` | Close the image viewer |
+
+### Notes pages
+
+| Keys | Action |
+| --- | --- |
+| `Ctrl+K` | Search all pages |
+| `Ctrl+Enter` | New page |
+| `Alt+↑`, `Alt+↓` | Previous / next page |
+| `Ctrl+Shift+V` | Paste as plain text |
 
 ## Browser support
 
@@ -249,15 +301,17 @@ ccpreview بيوريك Claude Code بيعمل إيه دلوقتي، في الم�
 
 [شوف الفيديو (٣ دقايق)](https://mohamedeslam04.github.io/ccpreview/demo.mp4): Claude Code في التيرمينال وccpreview جنبه في المتصفح، وبرومبت عربي بيطلع مكسّر في التيرمينال ومقروء صح في ccpreview.
 
-- **متابعة لحظة بلحظة:** كل السيشنز متقسمة حسب المشروع أو اليوم، فلاتر (شغالة، مستنياك، مفتوحة، متثبتة، تاريخ)، لحد 12 سيشن جنب بعض (تسحب هيدر السيشن وتسيبه جنب سيشن تانية أو فوقها أو تحتها زي VS Code، ولو مش واسعين بيسكرول لتحت)، وكل سيشن ممكن تفتحها في تابة لوحدها بحجمها الكامل (زرار التابة على الصف أو Shift+كليك)، وإشعار لما سيشن تخلص أو تستناك ترد.
+- **متابعة لحظة بلحظة:** كل السيشنز متقسمة حسب المشروع أو اليوم، فلاتر (شغالة، مستنياك، مفتوحة، متثبتة، تاريخ)، لحد 12 سيشن جنب بعض (تسحب هيدر السيشن وتسيبه جنب سيشن تانية أو فوقها أو تحتها زي VS Code، ولو مش واسعين بيسكرول لتحت)، وكل سيشن ممكن تفتحها في تابة لوحدها بحجمها الكامل (زرار التابة على الصف أو Shift+كليك أو كليك بالعجلة)، والتابة بتبيّن لو السيشن مستنياك أو فيها رسايل جديدة، وكليك يمين عليها يقفلها أو يقفل الباقي أو يكررها أو يرجّع تابة اتقفلت، والتابة الجديدة فيها بحث وآخر السيشنز، وإشعار لما سيشن تخلص أو تستناك ترد.
 - **تقرا اللي حصل:** الرسايل بالـ markdown والجداول، الأوامر متجمعة في كل دور، الـ diffs بتاعة الملفات، الخطة وقايمة المهام متثبتين فوق، كروت أسئلة `AskUserQuestion` والإجابة اللي اخترتها، وبحث جوه السيشن بيفهم العربي.
-- **الـ subagents:** شريط لكل سيشن فيه كل agent ومهمته وحالته، وتفتح الـ transcript بتاعه بضغطة. لو كتير بيعرض أول ستة و"+N كمان"، وتفتحه تشوفهم كلهم على كذا سطر وتفلتر بالحالة أو تدوّر بالاسم.
+- **الـ subagents:** شريط لكل سيشن (متطبّق في زرار فيه العدد لحد ما تفتحه) فيه كل agent ومهمته وحالته، وتفتح الـ transcript بتاعه بضغطة. لو كتير بيعرض أول ستة و"+N كمان"، وتفتحه تشوفهم كلهم على كذا سطر وتفلتر بالحالة أو تدوّر بالاسم.
 - **الخلفية (background):** شريط بالكوماندات والـ watchers اللي Claude سابها شغالة (`run_in_background` و`Monitor`) وحالة كل واحدة. تدوس على واحدة تشوف الكوماند كامل، والملفات اللي بتكتبها وتقراها (تخمين من نص الكوماند)، وآخر 64KB من الـ output لايف. مع `npx ccpreview` بيتقرا لوحده، وفي الصفحة المستضافة بتختار الفولدر المؤقت (المسار بيظهر لك) مرة واحدة، قراءة بس والمتصفح بيفتكره.
 - **معلومات السيشن (زرار `i`):** الكونتكست دلوقتي ونسبته من الشباك وآخر ضغط، المود والإيفورت، التوكنز المتحاسبة، وحالة git (الفرع، الـ commits اللي لسه ما اترفعتش، الملفات المتعدّلة) مع `npx ccpreview`.
 - **الصور:** سيكشن الصور (زرار الصورة في هيدر السيشن أو `G`) بيجمع كل صور السيشن وكل الـ subagents بتوعها في مكان واحد، من غير ما تتنقل بين الـ subagents. بيبيّن مين خد كل صورة وبأنهي أداة، وبيتحدّث لايف. تقدر تفلتر بالمصدر، وكل subagent عليه عدد الصور اللي خدها. فيه سهم يوديك للرسالة اللي الصورة جاية منها. تقدر تختار صورتين وتقارنهم جنب بعض أو بسلايدر، أو تنزّل الصور كلها أو المختارة كـ `.zip`. وفيه كمان عارض فيه زوم وسحب وخصائص الصورة وشريط مصغّرات بمعاينة لما تقف عليها.
 - **عربي صح:** الواجهة عربي وإنجليزي، وكل سطر بياخد اتجاه اللغة الغالبة فيه، فاللي مكتوب إنجليزي بيتقري من الشمال واللي عربي من اليمين. فاتح وغامق.
 - **سؤال مستنيك (اختياري):** لو ركّبت الـ hook بـ `npx ccpreview hook install` (و`uninstall` و`status`) بيظهر السؤال أو الخطة وهي لسه مستنياك، مش بعد ما تجاوب. بيضيف سطوره بس في `~/.claude/settings.json` ومبيلمسش حاجة تانية، والتركيب بيتم مرة واحدة بـ `npx`. في الصفحة المستضافة بتختار فولدر `~/.ccpreview` مرة واحدة (قراءة بس) من زرار الاستهلاك تحت الشريط الجانبي، وبعدها بتشوف السؤال المستنيك.
 - **حدود الاستخدام (اختياري):** `npx ccpreview usage install` (و`uninstall` و`status`) بيسجّل نسبة الـ 5 ساعات والأسبوع ومواعيد التصفير من الـ statusline بتاع Claude Code. بيغلّف أمر الـ statusLine بتاعك من غير ما شكله يتغيّر، ومبيلمسش حاجة تانية في `settings.json`. الرقم بيتحدّث مع كل مرة Claude Code بيرسم فيها الـ statusline، يعني على قد ما فيه سيشن شغّال. في الصفحة المستضافة بتفتح مقياس الاستهلاك وتختار `~/.ccpreview` مرة واحدة.
+- **التنقل والكيبورد:** الضغط على أي سيشن بيفتحها في تابة جديدة لوحدها ومبيبدّلش السيشن اللي انت فيها، ولو مفتوحة قبل كده بيوديك لتابتها. Shift+كليك يفتحها مكان الحالية وCtrl+كليك جنبها، وكليك يمين على السيشن فيه نفس الاختيارات. `Ctrl+K` بحث سريع تروح بيه لأي سيشن، والسيشن اللي انت فيها عليها علامة واضحة في الشريط الجانبي والشريط بيروح لها لوحده. كل زرار وكل اختيار في القوايم مكتوب جنبه الاختصار بتاعه، و`?` بيعرض كل الاختصارات.
+- **أسهل في الاستخدام:** كارت ملخّص فوق كل سيشن (شغّالة ولا مستنياك ولا خلصت، مدتها، الملفات اللي اتعدلت، وآخر رد)، والعرض المبسّط اللي بيكتب الأدوات كجملة عادية زي "قرا ٣ ملفات، شغّل أمرين"، وكل الإعدادات في قايمة واحدة من زرار الترس، وزرار "خلّي Claude يجهزها" بينسخ جملة تلزقها في Claude Code فيركّب الـ hook ومقياس الاستهلاك من غير تيرمينال.
 - **صفحة ملاحظات:** صفحات بمصغّرات، ولو لزقت جدول من التيرمينال أو markdown بيتحوّل لجدول حقيقي.
 
 التشغيل:
@@ -276,4 +330,4 @@ ccpreview is an independent project and is not affiliated with or endorsed by An
 
 ---
 
-Docs synced to commit a7fd4bc ("feat(viewer): Gallery of every image in a session and its subagents", 2026-12-03).
+Docs synced to commit 2fd1abc ("feat(viewer): a lighter, clearer sidebar", 2026-12-19).
