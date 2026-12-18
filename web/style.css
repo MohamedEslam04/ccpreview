@@ -424,17 +424,18 @@
 
   .ask-badge { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; color: var(--accent); }
   .ask-badge::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
-  #settingsMenu { position: fixed; z-index: 15; min-width: 260px; max-width: calc(100vw - 16px); padding: 4px; border-radius: 10px; background: var(--raised); border: 1px solid var(--line); box-shadow: var(--shadow); animation: in .15s var(--ease); }
-  #settingsMenu button { display: flex; width: 100%; align-items: center; gap: 10px; min-height: 36px; padding: 0 10px; border: 0; border-radius: 7px; background: none; cursor: pointer; font-size: 13px; text-align: start; color: var(--fg); }
-  #settingsMenu button:hover, #settingsMenu button:focus-visible { background: var(--hover); }
-  #settingsMenu button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-  #settingsMenu button.sep { margin-top: 5px; position: relative; }
-  #settingsMenu button.sep::before { content: ''; position: absolute; inset-inline: 6px; top: -3px; border-top: 1px solid var(--line-soft); }
-  #settingsMenu .mi { display: grid; place-items: center; flex: none; color: var(--muted); }
-  #settingsMenu button.on .mi, #settingsMenu button.on .k { color: var(--accent); }
-  #settingsMenu .ml { flex: 1; min-width: 0; }
-  #settingsMenu .k { margin-inline-start: auto; color: var(--muted); font-size: 12px; white-space: nowrap; }
-  #settingsMenu kbd { margin-inline-start: auto; }
+  .smenu { position: fixed; z-index: 15; min-width: 260px; max-width: calc(100vw - 16px); padding: 4px; border-radius: 10px; background: var(--raised); border: 1px solid var(--line); box-shadow: var(--shadow); animation: in .15s var(--ease); }
+  .smenu button { display: flex; width: 100%; align-items: center; gap: 10px; min-height: 36px; padding: 0 10px; border: 0; border-radius: 7px; background: none; cursor: pointer; font-size: 13px; text-align: start; color: var(--fg); }
+  .smenu button:hover, .smenu button:focus-visible { background: var(--hover); }
+  .smenu button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .smenu button.sep { margin-top: 5px; position: relative; }
+  .smenu button.sep::before { content: ''; position: absolute; inset-inline: 6px; top: -3px; border-top: 1px solid var(--line-soft); }
+  .smenu .mi { display: grid; place-items: center; flex: none; color: var(--muted); }
+  .smenu button.on .mi, .smenu button.on .k { color: var(--accent); }
+  .smenu .ml { flex: 1; min-width: 0; }
+  .smenu button:disabled { opacity: .45; cursor: default; background: none; }
+  .smenu .k { margin-inline-start: auto; color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .smenu kbd { margin-inline-start: auto; }
   #settingsBtn[aria-expanded="true"] { background: var(--hover); color: var(--fg); }
   #notifyAsk { position: fixed; bottom: 72px; left: 50%; transform: translateX(-50%); z-index: 29; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: center; max-width: calc(100vw - 24px); padding: 10px 14px; border-radius: 12px; background: var(--raised); border: 1px solid var(--line); box-shadow: var(--shadow); font-size: 13px; animation: in .2s var(--ease); }
   #notifyAsk[hidden] { display: none; }
@@ -479,8 +480,18 @@
   .vtab.cur { background: var(--bg); border-color: var(--line); color: var(--fg); font-weight: 600; margin-bottom: -1px; height: 33px; }
   .vtab .dot { flex: none; }
   .vt-t { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .vt-n, .vt-x { margin-inline-start: auto; }
-  .vt-n + .vt-x { margin-inline-start: 0; }
+  .vt-n, .vt-new, .vt-x { margin-inline-start: auto; }
+  .vt-n + .vt-new, .vt-n + .vt-x, .vt-new + .vt-x { margin-inline-start: 0; }
+  .vtab .dot.ask { background: var(--accent); }
+  .vtab .dot, .vt-ag { align-self: center; margin-top: 0; }
+  .vt-ag { flex: none; display: grid; place-items: center; color: var(--faint); }
+  .vt-ag svg { width: 13px; height: 13px; }
+  .vtab.cur .vt-ag { color: var(--muted); }
+  .vt-new { flex: none; display: inline-grid; place-items: center; min-width: 17px; height: 17px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: var(--accent-fg); font-size: 10.5px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  /* a session that no longer exists: muted and struck through, still readable */
+  .vtab.gone { opacity: .6; }
+  .vtab.gone .vt-t { text-decoration: line-through; }
+  .vtab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   .vt-n { flex: none; font-size: 10.5px; padding: 0 5px; border-radius: 8px; background: var(--raised); color: var(--muted); font-variant-numeric: tabular-nums; }
   .vt-x, .vtab-add { flex: none; display: grid; place-items: center; width: 20px; height: 20px; border: 0; border-radius: 5px; background: none; color: var(--faint); cursor: pointer; padding: 0; }
   .vt-x svg, .vtab-add svg { width: 12px; height: 12px; }
@@ -494,6 +505,9 @@
   /* drag a pane by its header to move it: a bar marks where it will land */
   .phead { cursor: grab; }
   .phead button, .phead input { cursor: pointer; }
+  /* the header keeps search, info and images; a missing session or an empty column shows only Close */
+  .phead:not(.solo) .pclose-solo { display: none; }
+  .phead.solo > .icon-btn:not(.pclose-solo) { display: none; }
   .pane-v.dragging { opacity: .45; }
   /* where a dragged pane lands: the half of the pane it would take is tinted */
   .pane-v[class*="drop-"]::after { content: ''; position: absolute; z-index: 30; pointer-events: none; background: color-mix(in oklch, var(--accent) 22%, transparent);
@@ -724,14 +738,21 @@
   .vempty-in { color: var(--muted); font-size: 14px; padding: 24px 0; }
   .vgone { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; color: var(--fg); }
   .vgone p { margin: 0 0 10px; color: var(--muted); }
+  .vnew { max-width: 640px; margin-inline: auto; padding: 24px 20px; }
+  .vn-field { flex: none; width: 100%; height: 36px; }
+  .vn-h { margin-top: 18px; font-size: 11.5px; font-weight: 700; color: var(--muted); }
+  .vn-none { margin-top: 16px; color: var(--faint); }
+  .vn-reopen { display: block; margin-top: 20px; font-size: 13px; }
   .vempty-in .quick { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
+  .vn-h + .quick { margin-top: 6px; }
+  .quick .dot.ask { background: var(--accent); }
+  .quick .dot { margin: 0; }
   .vempty-in .quick button { justify-content: flex-start; height: auto; padding: 8px 12px; text-align: start; }
   /* denser text when several panes share the screen */
   .pgrid[data-cols="2"] .pbody { font-size: 16px; padding: 16px 22px 140px; }
   .pgrid[data-cols="3"] .pbody, .pgrid[data-cols="4"] .pbody { font-size: 14.5px; line-height: 1.7; padding: 14px 16px 120px; }
   .pgrid[data-cols="3"] .phead, .pgrid[data-cols="4"] .phead, .pgrid[data-cols="3"] .pagents, .pgrid[data-cols="4"] .pagents { padding-inline: 12px; }
   .pgrid[data-cols="3"] .ppin, .pgrid[data-cols="4"] .ppin { padding-inline: 12px; }
-  .pgrid[data-cols="3"] .phead [data-a="width"], .pgrid[data-cols="4"] .phead [data-a="width"] { display: none; }
   /* open-in-new-pane button on sidebar rows */
   .sess { position: relative; }
   .row-acts { position: absolute; top: 6px; inset-inline-end: 6px; display: flex; gap: 3px; opacity: 0; transition: opacity .15s; }

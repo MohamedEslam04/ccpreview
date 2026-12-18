@@ -891,3 +891,75 @@ test('tipPlacement beside: flips to the other side when the first has no room, a
   assert.strictEqual(p.top, 700 - 120 - 8);
   assert.ok(p.arrow <= 120 - 14);
 });
+
+// ---------- in-page tabs ----------
+test('pushClosed: keeps the last 10 closed tabs, newest last, and ignores a tab with nothing in it', () => {
+  let st = [];
+  for (let i = 0; i < 12; i++) st = core.pushClosed(st, [{ dir: 'd', id: 's' + i }]);
+  assert.strictEqual(st.length, 10);
+  assert.strictEqual(st[0][0].id, 's2');
+  assert.strictEqual(st[9][0].id, 's11');
+  assert.strictEqual(core.pushClosed(st, []), st);
+  assert.strictEqual(core.pushClosed(st, null), st);
+});
+
+test('pushClosed: does not change the stack it was given', () => {
+  const a = [[{ dir: 'd', id: 'x' }]];
+  const b = core.pushClosed(a, [{ dir: 'd', id: 'y' }]);
+  assert.strictEqual(a.length, 1);
+  assert.strictEqual(b.length, 2);
+});
+
+test('tabStep: the arrow that points the way the tabs run switches to the next tab', () => {
+  assert.strictEqual(core.tabStep('ArrowRight', false), 1);
+  assert.strictEqual(core.tabStep('ArrowLeft', false), -1);
+  assert.strictEqual(core.tabStep('ArrowLeft', true), 1); // in RTL the next tab is on the left
+  assert.strictEqual(core.tabStep('ArrowRight', true), -1);
+  assert.strictEqual(core.tabStep('ArrowUp', false), 0);
+});
+
+test('tabsToClose: others, or everything after this tab', () => {
+  assert.deepStrictEqual(core.tabsToClose(5, 2, 'others'), [0, 1, 3, 4]);
+  assert.deepStrictEqual(core.tabsToClose(5, 2, 'end'), [3, 4]);
+  assert.deepStrictEqual(core.tabsToClose(5, 4, 'end'), []);
+  assert.deepStrictEqual(core.tabsToClose(1, 0, 'others'), []);
+});
+
+test('tabLabel: a title when known; a missing session without a title says so, never its id', () => {
+  const fb = { missing: 'Missing session', session: 'Session' };
+  assert.deepStrictEqual(core.tabLabel({ title: 'Fix login', gone: false }, fb), { text: 'Fix login', muted: false });
+  assert.deepStrictEqual(core.tabLabel({ title: 'Fix login', gone: true }, fb), { text: 'Fix login', muted: true });
+  assert.deepStrictEqual(core.tabLabel({ title: '', gone: true }, fb), { text: 'Missing session', muted: true });
+  assert.deepStrictEqual(core.tabLabel({ title: '', gone: false }, fb), { text: 'Session', muted: false });
+});
+
+const mkList = () => [
+  { dir: 'a', name: 'shop', sessions: [
+    { id: '1', title: 'Fix the login bug', mtime: 100, state: 'idle' },
+    { id: '2', title: 'Add dark mode', mtime: 500, state: 'asking' },
+    { id: '3', title: 'Login page copy', mtime: 300, state: 'idle' },
+  ] },
+  { dir: 'b', name: 'blog', sessions: Array.from({ length: 10 }, (_, i) => ({ id: 'b' + i, title: 'Post ' + i, mtime: 1000 + i, state: 'idle' })) },
+];
+const idsOf = (rows) => rows.map(({ s }) => s.id);
+
+test('emptyPicks: live and waiting first (waiting on top), then the 8 most recent of the rest', () => {
+  const r = core.emptyPicks(mkList(), '', (s) => s.id === '1');
+  assert.deepStrictEqual(idsOf(r.live), ['2', '1']);
+  assert.strictEqual(r.found, null);
+  assert.deepStrictEqual(idsOf(r.recent), ['b9', 'b8', 'b7', 'b6', 'b5', 'b4', 'b3', 'b2']);
+  assert.ok(!idsOf(r.recent).includes('2')); // a session is listed once
+});
+
+test('emptyPicks: a search matches titles of every session, newest first', () => {
+  const r = core.emptyPicks(mkList(), '  LOGIN ', () => false);
+  assert.deepStrictEqual(idsOf(r.found), ['3', '1']);
+  assert.deepStrictEqual(r.live, []);
+  assert.deepStrictEqual(r.recent, []);
+  assert.deepStrictEqual(core.emptyPicks(mkList(), 'zzz', () => false).found, []);
+});
+
+test('emptyPicks: no list yet', () => {
+  const r = core.emptyPicks(null, '', () => false);
+  assert.deepStrictEqual([r.live, r.recent, r.found], [[], [], null]);
+});

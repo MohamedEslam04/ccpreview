@@ -669,9 +669,40 @@
     return { side: below ? 'below' : 'above', left, top: below ? rect.bottom + gap : rect.top - gap - pop.h, arrow: clamp(cx - left, 14, pop.w - 14) };
   }
 
+  // ---------- in-page tabs ----------
+  // The last `max` closed tabs (each an array of pane keys), newest last. Returns a new array; a tab with nothing in it is not kept.
+  function pushClosed(stack, keys, max = 10) {
+    if (!Array.isArray(keys) || !keys.length) return stack;
+    return [...stack, keys].slice(-max);
+  }
+  // Alt+Shift+arrow: +1 next tab, -1 previous, 0 not ours. The arrow that points the way the tabs run goes forward.
+  function tabStep(key, rtl) {
+    if (key !== 'ArrowLeft' && key !== 'ArrowRight') return 0;
+    return (key === 'ArrowRight') !== !!rtl ? 1 : -1;
+  }
+  // which tabs "Close other tabs" / "Close tabs to the end" close, as indexes
+  function tabsToClose(n, i, mode) {
+    return Array.from({ length: n }, (_, k) => k).filter((k) => (mode === 'others' ? k !== i : k > i));
+  }
+  // What a tab calls itself: its title; a session that is gone and was never titled says so instead of showing its id.
+  function tabLabel({ title, gone }, fb) {
+    return { text: title || (gone ? fb.missing : fb.session), muted: !!gone };
+  }
+  // The new-tab screen: with a query, every session whose title matches (newest first); without, the sessions that are
+  // live or waiting for you (waiting first) and the `n` most recent of the others. Rows are { p, s }.
+  function emptyPicks(list, q, isLive, n = 8) {
+    const at = ({ s }) => s.active || s.mtime || 0;
+    const rows = (list || []).flatMap((p) => (p.sessions || []).map((s) => ({ p, s }))).sort((a, b) => at(b) - at(a));
+    q = String(q || '').trim().toLowerCase();
+    if (q) return { found: rows.filter(({ s }) => String(s.title || '').toLowerCase().includes(q)), live: [], recent: [] };
+    const hot = rows.filter(({ s }) => s.state === 'asking' || isLive(s));
+    hot.sort((a, b) => (b.s.state === 'asking') - (a.s.state === 'asking'));
+    return { found: null, live: hot, recent: rows.filter((r) => !hot.includes(r)).slice(0, n) };
+  }
+
   return {
     PER_PROJECT, EDGE_BYTES, META_CONCURRENCY, META_V, convert, toolEvent, toolSummary, textOf, cleanPrompt, stripReminders,
     updateMeta, listSessions, cmdPaths, locateTasks, openBg, bgRunning, exitedText, BG_STALE, parsePending, parseUsage, edgeLines, mapLimit, packMeta, unpackMeta, splitLines, safeDir, safeId, basename, pendingInTranscript, textDir, preDirs,
-    imageState, scanImages, mergeImages, crc32, zipStore, plainText, toolKind, toolDigest, tipPlacement,
+    imageState, scanImages, mergeImages, crc32, zipStore, plainText, toolKind, toolDigest, tipPlacement, pushClosed, tabStep, tabsToClose, tabLabel, emptyPicks,
   };
 });

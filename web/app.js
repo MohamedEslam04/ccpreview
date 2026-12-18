@@ -31,6 +31,9 @@ const ICON = {
   chev: '<svg class="chev" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>',
   chevDown: '<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>',
   bulb: '<svg viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5c.7.7 1 1.5 1 2.5h6c0-1 .3-1.8 1-2.5A6 6 0 0 0 12 3z"/></svg>',
+  more: '<svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>',
+  width: '<svg viewBox="0 0 24 24"><path d="M3 12h18M7 8l-4 4 4 4M17 8l4 4-4 4"/></svg>',
+  agent: '<svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="12" r="2"/><path d="M6 8v8M8 6h4a4 4 0 0 1 4 4v0M8 18h4a4 4 0 0 0 4-4v0"/></svg>',
   chevUp: '<svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg>',
   image: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/></svg>',
   copy: '<svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>',
@@ -1135,11 +1138,12 @@ function newTabObj() {
   grid.className = 'pgrid';
   gridsEl.append(grid);
   wireGrid(grid);
-  return { panes: [], shape: [], activePane: null, grid };
+  return { panes: [], shape: [], activePane: null, grid, unread: 0 };
 }
 function bindTab(i) {
   curTab = i;
   const tb = tabs[i];
+  tb.unread = 0;
   panes = tb.panes;
   activePane = tb.activePane;
   panesEl = tb.grid;
@@ -1659,9 +1663,10 @@ sessList.addEventListener('click', (e) => {
   const s = e.target.closest('.sess');
   if (s) openIn(sessTarget(s), { newTab: !!e.target.closest('[data-tab]') || e.shiftKey, newPane: !!e.target.closest('[data-split]') || e.ctrlKey || e.metaKey });
 });
-sessList.addEventListener('auxclick', (e) => { // middle click = new pane
+sessList.addEventListener('mousedown', (e) => { if (e.button === 1 && e.target.closest('.sess')) e.preventDefault(); }); // no autoscroll cursor
+sessList.addEventListener('auxclick', (e) => { // middle click = new tab, like Shift+click
   const s = e.target.closest('.sess');
-  if (s && e.button === 1) { e.preventDefault(); openIn(sessTarget(s), { newPane: true }); }
+  if (s && e.button === 1) { e.preventDefault(); openIn(sessTarget(s), { newTab: true }); }
 });
 
 // ---------- line diff for Edit / MultiEdit / Write ----------
@@ -1781,9 +1786,8 @@ class Pane {
       `<button class="icon-btn pgal-btn" data-a="gallery" data-i18n-title="gallery.tip">${ICON.image}<span class="pgal-n" hidden></span></button>` +
       `<button class="icon-btn" data-a="info" data-i18n-title="info.tip"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg></button>` +
       `<button class="icon-btn" data-a="search" data-i18n-title="pane.search_tip"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></button>` +
-      `<button class="icon-btn" data-a="width" data-i18n-title="pane.width_tip"><svg viewBox="0 0 24 24"><path d="M3 12h18M7 8l-4 4 4 4M17 8l4 4-4 4"/></svg></button>` +
-      `<button class="icon-btn" data-a="split" data-i18n-title="pane.split_tip">${SPLIT_ICON}</button>` +
-      `<button class="icon-btn" data-a="close" data-i18n-title="pane.close_tip">${ICON.x}</button></header>` +
+      `<button class="icon-btn" data-a="more" aria-haspopup="menu" aria-expanded="false" data-i18n-title="pane.more_tip" data-i18n-aria-label="pane.more_tip">${ICON.more}</button>` +
+      `<button class="icon-btn pclose-solo" data-a="close" data-i18n-title="pane.close_tip">${ICON.x}</button></header>` +
       '<div class="psumcard" hidden></div>' +
       '<div class="pstrips"><div class="pagents" hidden></div><div class="pbg" hidden></div></div><div class="pbg-view" hidden></div>' +
       '<div class="pinfo" hidden></div>' +
@@ -1879,6 +1883,7 @@ class Pane {
     enhanceSelect(this.q('.ps-scope'), 'ps-dd');
     this.syncSearchOpts();
     this.body.addEventListener('click', (e) => this.onBody(e));
+    this.body.addEventListener('keydown', (e) => this.onPickKey(e));
     // images load after layout; keep following the bottom if that's where the reader was
     this.body.addEventListener('load', (e) => {
       if (e.target.tagName !== 'IMG') return;
@@ -2054,6 +2059,7 @@ class Pane {
     this.renderPin();
     this.lastText = null; // { el, text }: Claude's last reply, for the summary card
     this.loaded = false;
+    this.ready = false; // set when the replay of the whole file is done (see onReady): only later messages are "new"
     this.cardFilesOpen = false;
     this.renderCard();
     this.cur = -1;
@@ -2071,6 +2077,8 @@ class Pane {
     this.gitAt = 0;
     this.title = k.title || '';
     this.restoring = !!restoring;
+    this.gone = false;
+    this.q('.phead').classList.remove('solo');
     this.q('.ptitle').textContent = this.title;
     this.q('.pmeta').textContent = '';
     this.rail.hidden = false;
@@ -2096,11 +2104,15 @@ class Pane {
   onMissing() {
     if (this.es) { this.es.close(); this.es = null; }
     this.restoring = false;
+    this.gone = true;
+    this.q('.phead').classList.add('solo'); // nothing to search or inspect: only Close
+    if (!this.title) this.q('.ptitle').textContent = t('tab.missing');
     this.rail.hidden = true;
     this.toggleGallery(false);
     this.q('.pmeta').textContent = '';
     this.body.innerHTML = `<div class="vempty-in vgone"><b>${t('pane.gone_title')}</b><p>${t('pane.gone_why')}</p><button class="btn" data-gone-close>${t('pane.gone_close')}</button></div>`;
     this.body.querySelector('[data-gone-close]').onclick = () => closePane(this);
+    renderTabs();
   }
 
   onReady() {
@@ -2113,6 +2125,7 @@ class Pane {
     this.scroll.scrollTop = restoreMid ? saved : this.scroll.scrollHeight;
     this.stick = !restoreMid;
     this.restoring = false;
+    this.ready = true;
     this.renderRail();
     if (this.galJump) { const u = this.galJump; this.galJump = null; this.jumpToImage(u); }
   }
@@ -2124,15 +2137,44 @@ class Pane {
     this.el.remove();
   }
 
-  // empty pane: pick a session from the sidebar or a live one here
+  // empty pane (a new tab): search every session, or pick one that is live, waiting for you, or recent
   renderEmpty() {
     this.rail.hidden = true;
+    this.gone = false;
+    this.q('.phead').classList.add('solo');
+    this.toggleGallery(false);
     this.q('.ptitle').textContent = t('pane.empty_title');
     this.q('.pmeta').textContent = t('pane.empty_meta');
     this.q('.plive').classList.remove('live');
     this.q('.pagents').hidden = true;
-    this.toggleGallery(false);
-    this.body.innerHTML = `<div class="vempty-in"><p>${t('pane.empty_body')}</p>${liveQuickList()}</div>`;
+    this.q('.pbg').hidden = true;
+    if (!this.q('.vn-q')) { // built once, so the search box keeps what was typed while the list refreshes under it
+      this.body.innerHTML = `<div class="vempty-in vnew"><label class="field vn-field"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>` +
+        `<input class="vn-q" placeholder="${esc(t('pane.pick_ph'))}" aria-label="${esc(t('pane.pick_ph'))}" autocomplete="off" spellcheck="false"></label><div class="vn-list"></div></div>`;
+      this.pickQ = '';
+      const qi = this.q('.vn-q');
+      qi.addEventListener('input', () => { this.pickQ = qi.value; this.paintPicker(); });
+    }
+    this.paintPicker();
+  }
+  paintPicker() {
+    const box = this.q('.vn-list');
+    if (!box) return;
+    const { found, live, recent } = CCPreviewCore.emptyPicks(sess.list, this.pickQ, sessLive);
+    const row = ({ p, s }, hot) => {
+      const asking = s.state === 'asking';
+      return `<button class="btn" data-dir="${esc(p.dir)}" data-id="${esc(s.id)}"><span class="dot${asking ? ' ask' : sessLive(s) ? ' live' : ''}"></span><span dir="auto">${esc(s.title)}</span>` +
+        `<span class="count">${esc(p.name)}${hot ? '' : ' · ' + esc(ago(s.active || s.mtime))}</span></button>`;
+    };
+    const group = (label, rows, hot) => (rows.length ? `<div class="vn-h">${esc(label)}</div><div class="quick">${rows.map((r) => row(r, hot)).join('')}</div>` : '');
+    let html = '';
+    if (!sess.list) html = '';
+    else if (found) html = found.length ? group(t('pane.pick_results'), found) : `<p class="vn-none">${t('pane.pick_none')}</p>`;
+    else html = group(t('pane.pick_live'), live, true) + group(t('pane.pick_recent'), recent) || `<p class="vn-none">${t('pane.pick_empty')}</p>`;
+    if (closedTabs.length) html += `<button class="linkbtn vn-reopen" data-reopen>${t('tab.m_reopen')}</button>`;
+    if (box._html === html) return;
+    box._html = html;
+    box.innerHTML = html;
   }
 
   renderHead() {
@@ -2195,8 +2237,7 @@ class Pane {
     const a = b.dataset.a;
     if (a === 'close') closePane(this);
     else if (a === 'bottom') this.toBottom(true);
-    else if (a === 'split') { const p = addPane(); setActive(p); afterPaneChange(); }
-    else if (a === 'width') openWidthMenu(b);
+    else if (a === 'more') openPaneMenu(b, this);
     else if (a === 'info') this.toggleInfo();
     else if (a === 'gallery') this.toggleGallery();
     else if (a === 'search') { if (this.q('.psearch').hidden) this.searchOpen(); else this.searchClose(); }
@@ -2213,7 +2254,16 @@ class Pane {
     else { this.open(target); afterPaneChange(); }
   }
 
+  // new-tab picker: Enter opens the first match, Up / Down walk the list
+  onPickKey(e) {
+    if (!e.target.closest('.vnew')) return;
+    const rows = [...this.body.querySelectorAll('.vn-list .quick button')], input = this.q('.vn-q'), i = rows.indexOf(document.activeElement);
+    if (e.key === 'Enter' && e.target === input) { if (rows[0]) { e.preventDefault(); rows[0].click(); } }
+    else if (e.key === 'ArrowDown' && rows.length) { e.preventDefault(); rows[Math.min(i + 1, rows.length - 1)].focus(); }
+    else if (e.key === 'ArrowUp' && i >= 0) { e.preventDefault(); (i ? rows[i - 1] : input).focus(); }
+  }
   async onBody(e) {
+    if (e.target.closest('[data-reopen]')) { reopenClosedTab(); return; }
     const quick = e.target.closest('.quick [data-id]');
     if (quick) { this.open({ dir: quick.dataset.dir, id: quick.dataset.id, title: quick.querySelector('[dir]').textContent }); afterPaneChange(); return; }
     const shot = e.target.closest('[data-img]');
@@ -3054,6 +3104,7 @@ class Pane {
       if (el) { frag.append(el); added++; }
     });
     this.body.append(frag);
+    if (this.ready) { const n = evs.filter((ev) => ev.k === 'user' || ev.k === 'text').length; if (n) noteUnread(this, n); }
     if (!this.loaded) { this.loaded = true; this.renderCard(); } // the first batch shows the card right away, so it doesn't move the scroll later
     if (this.waiting && added) this.renderWait(false); // the transcript may now show that question itself
     touched.forEach((g) => g && updateGroup(g));
@@ -3437,23 +3488,44 @@ const tabLead = (tb, i) => {
   return (act && act.key ? act : ps.find((p) => p.key)) || null;
 };
 let tabsHtml = '';
+let closedTabs = []; // the pane keys of the last 10 closed tabs, newest last: "Reopen closed tab"
+let closingTab = false; // closeTab is emptying the last tab by itself: it has already kept the keys
+const tabKeys = (tb, i) => (i === curTab ? panes : tb.panes).filter((p) => p.key).map((p) => ({ ...p.key, title: p.title }));
+const rememberClosed = (keys) => { closedTabs = CCPreviewCore.pushClosed(closedTabs, keys); };
+// a pane got new messages: count them on its tab when you are looking at another one (cleared when you select it)
+function noteUnread(p, n) {
+  const i = tabs.findIndex((tb) => tb.panes.includes(p));
+  if (i < 0 || i === curTab) return;
+  tabs[i].unread = (tabs[i].unread || 0) + n;
+  renderTabs();
+}
 function renderTabs() {
-  tabbarEl.hidden = tabs.length < 2;
-  if (tabs.length < 2) { tabsHtml = ''; return; }
+  // shown as soon as a session is open (the current tab and "+"), not only with two tabs
+  tabbarEl.hidden = tabs.length < 2 && !tabs.some((tb, i) => (i === curTab ? panes : tb.panes).some((p) => p.key));
+  if (tabbarEl.hidden) { tabsHtml = ''; return; }
+  const fb = { missing: t('tab.missing'), session: t('tab.session') };
   const html = tabs.map((tb, i) => {
     const ps = i === curTab ? panes : tb.panes;
     const lead = tabLead(tb, i);
-    const title = lead ? lead.title || lead.key.id.slice(0, 8) : t('tab.new');
+    const { text, muted } = lead ? CCPreviewCore.tabLabel({ title: lead.title, gone: lead.gone }, fb) : { text: t('tab.new'), muted: false };
+    const f = lead && lead.key && findSession(lead.key.dir, lead.key.id);
     const live = ps.some((p) => p.el.querySelector('.plive.live'));
-    return `<div class="vtab${i === curTab ? ' cur' : ''}" draggable="true" data-i="${i}" title="${esc(title)}"><span class="dot${live ? ' live' : ''}"></span>` +
-      `<span class="vt-t" dir="${textDir(title)}">${esc(title)}</span>${ps.length > 1 ? `<span class="vt-n">${num(ps.length)}</span>` : ''}` +
-      `<button class="vt-x" data-close title="${esc(t('tab.close_tip'))}">${ICON.x}</button></div>`;
+    const ask = ps.some((p) => p.key && !p.gone && p.cardStatus() === 'asking'); // the same "waiting for you" as the pane and the sidebar
+    const unread = i === curTab ? 0 : tb.unread || 0;
+    return `<div class="vtab${i === curTab ? ' cur' : ''}${muted ? ' gone' : ''}${ask ? ' ask' : ''}" role="tab" aria-selected="${i === curTab}" tabindex="0" draggable="true" data-i="${i}" title="${esc(f ? `${text} · ${f.p.name}` : text)}">` +
+      `<span class="dot${ask ? ' ask' : live ? ' live' : ''}"${ask ? ` title="${esc(t('state.asking'))}"` : ''}></span>` +
+      (lead && lead.key && lead.key.agent ? `<span class="vt-ag" title="${esc(t('tab.agent'))}">${ICON.agent}</span>` : '') +
+      `<span class="vt-t" dir="${textDir(text)}">${esc(text)}</span>${ps.length > 1 ? `<span class="vt-n">${num(ps.length)}</span>` : ''}` +
+      (unread ? `<span class="vt-new" title="${esc(tn('tab.new_msgs', unread, { n: num(unread) }))}">${unread > 99 ? num(99) + '+' : num(unread)}</span>` : '') +
+      `<button class="vt-x" data-close tabindex="-1" title="${esc(t('tab.close_tip'))}">${ICON.x}</button></div>`;
   }).join('') + `<button class="vtab-add" data-add title="${esc(t('tab.add_tip'))}"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>`;
   // The list refreshes every few seconds: rebuilding it while a tab is being dragged would cancel the drag,
   // and an unchanged bar is left alone.
   if (dragTab >= 0 || html === tabsHtml) return;
   tabsHtml = html;
+  const focused = tabbarEl.contains(document.activeElement) && document.activeElement.closest('.vtab');
   tabbarEl.innerHTML = html;
+  if (focused) tabbarEl.querySelector(`.vtab[data-i="${focused.dataset.i}"]`)?.focus({ preventScroll: true });
   const cur = tabbarEl.querySelector('.vtab.cur');
   if (cur) cur.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
@@ -3475,12 +3547,14 @@ function addTab(target) {
   if (target) p.open(target); else p.renderEmpty();
   layoutPanes();
   afterPaneChange();
+  if (!target) p.q('.vn-q').focus({ preventScroll: true }); // a new tab starts in its search box
   return p;
 }
 function closeTab(i) {
   const tb = tabs[i];
   if (!tb) return;
-  if (tabs.length === 1) { [...panes].forEach(closePane); return; } // the last tab just empties
+  rememberClosed(tabKeys(tb, i));
+  if (tabs.length === 1) { closingTab = true; [...panes].forEach(closePane); closingTab = false; return; } // the last tab just empties
   const wasCur = i === curTab;
   saveCurTab();
   tb.panes.forEach((p) => p.destroy());
@@ -3490,6 +3564,39 @@ function closeTab(i) {
   paintHighlights();
   layoutPanes();
   afterPaneChange();
+}
+// the sessions of a tab, in a new tab next to the current one (Duplicate, Reopen closed tab); an empty current tab is reused
+function openKeysInTab(keys, shape) {
+  if (!keys.length) return false;
+  if (!(panes.length === 1 && !panes[0].key) && !addTab()) return false;
+  panes[0].open(keys[0]);
+  keys.slice(1).forEach((k) => { const p = new Pane(); panes.push(p); p.open(k); });
+  tabs[curTab].shape = validShape(shape, panes.length) || [];
+  activePane = panes[0];
+  layoutPanes();
+  afterPaneChange();
+  return true;
+}
+function reopenClosedTab() {
+  const keys = closedTabs[closedTabs.length - 1];
+  if (!keys) return;
+  if (openKeysInTab(keys)) closedTabs = closedTabs.slice(0, -1);
+}
+function duplicateTab(i) {
+  const keys = tabKeys(tabs[i], i);
+  if (!keys.length) return;
+  selectTab(i);
+  const shape = tabs[curTab].shape;
+  saveCurTab();
+  if (!addTab()) return;
+  openKeysInTab(keys, shape);
+}
+// "Close other tabs" / "Close tabs to the end": the tab you are on stays on screen unless it is one of the closed ones
+function closeTabs(i, mode) {
+  const keep = tabs[i], cur = tabs[curTab];
+  CCPreviewCore.tabsToClose(tabs.length, i, mode).reverse().forEach((k) => closeTab(k));
+  const j = tabs.indexOf(cur);
+  selectTab(j >= 0 ? j : tabs.indexOf(keep));
 }
 function moveTab(from, to) {
   saveCurTab();
@@ -3514,6 +3621,23 @@ tabbarEl.addEventListener('click', (e) => {
   if (!tab) return;
   if (e.target.closest('[data-close]')) closeTab(+tab.dataset.i);
   else selectTab(+tab.dataset.i);
+});
+tabbarEl.addEventListener('keydown', (e) => {
+  const tab = e.target.classList && e.target.classList.contains('vtab') ? e.target : null;
+  if (tab && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); selectTab(+tab.dataset.i); }
+});
+tabbarEl.addEventListener('contextmenu', (e) => {
+  const tab = e.target.closest('.vtab');
+  if (!tab) return;
+  e.preventDefault();
+  const i = +tab.dataset.i, n = tabs.length, keys = tabKeys(tabs[i], i);
+  openCtx([
+    { k: 'close', label: t('tab.m_close'), run: () => closeTab(i) },
+    { k: 'others', label: t('tab.m_others'), disabled: n < 2, run: () => closeTabs(i, 'others') },
+    { k: 'end', label: t('tab.m_end'), disabled: i >= n - 1, run: () => closeTabs(i, 'end') },
+    { k: 'dup', label: t('tab.m_dup'), disabled: !keys.length || n >= MAX_TABS, sep: true, run: () => duplicateTab(i) },
+    { k: 'reopen', label: t('tab.m_reopen'), disabled: !closedTabs.length, run: reopenClosedTab },
+  ], { x: e.clientX, y: e.clientY }, tab);
 });
 tabbarEl.addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); }); // no autoscroll cursor
 tabbarEl.addEventListener('auxclick', (e) => {
@@ -3568,6 +3692,7 @@ function setActive(p) {
 }
 function closePane(p) {
   if (panes.length === 1 && tabs.length > 1) { closeTab(curTab); return; } // a tab with nothing in it goes away
+  if (panes.length === 1 && p.key && !closingTab) rememberClosed([{ ...p.key, title: p.title }]); // the tab itself stays, empty
   const i = panes.indexOf(p);
   const tb = tabs[curTab];
   p.destroy();
@@ -4165,11 +4290,70 @@ $('widthMenu').addEventListener('click', (e) => {
   setContentWidth(b.dataset.w);
   $('widthMenu').hidden = true;
 });
-document.addEventListener('click', (e) => { if (!e.target.closest('#widthMenu,[data-a="width"]')) $('widthMenu').hidden = true; });
+document.addEventListener('click', (e) => { if (!e.target.closest('#widthMenu,#ctxMenu [data-k="width"]')) $('widthMenu').hidden = true; });
 function stepWidth(d) {
   const i = Math.max(0, Math.min(WIDTH_ORDER.length - 1, WIDTH_ORDER.indexOf(ui.contentW) + d));
   setContentWidth(WIDTH_ORDER[i]);
   toast(t('width.toast', { name: t(WIDTHS[WIDTH_ORDER[i]].label) }));
+}
+
+// =====================================================================
+// small popup menu shared by the tab bar (right click) and the pane header ("⋯"): items = [{ k, icon?, label, hint?, disabled?, sep?, run }]
+// =====================================================================
+let ctx = { items: [], from: null };
+function openCtx(items, at, from) {
+  closeCtx(false);
+  const m = $('ctxMenu');
+  ctx = { items, from };
+  m.innerHTML = items.map((it) => `<button role="menuitem" data-k="${it.k}"${it.disabled ? ' disabled' : ''}${it.sep ? ' class="sep"' : ''}>` +
+    (it.icon ? `<span class="mi">${it.icon}</span>` : '') + `<span class="ml">${esc(it.label)}</span>${it.hint ? `<kbd>${esc(it.hint)}</kbd>` : ''}</button>`).join('');
+  m.hidden = false;
+  const w = m.offsetWidth, h = m.offsetHeight;
+  const left = at.rect ? (isRtl() ? at.rect.left : at.rect.right - w) : isRtl() ? at.x - w : at.x; // opens toward the end side of where it was asked for
+  const top = at.rect ? at.rect.bottom + 6 : at.y;
+  m.style.left = Math.max(8, Math.min(left, innerWidth - w - 8)) + 'px';
+  m.style.top = Math.max(8, Math.min(top, innerHeight - h - 8)) + 'px';
+  if (from && from.dataset && from.dataset.a === 'more') from.setAttribute('aria-expanded', 'true');
+  (m.querySelector('button:not(:disabled)') || m).focus();
+}
+function closeCtx(refocus) {
+  const m = $('ctxMenu');
+  if (m.hidden) return;
+  m.hidden = true;
+  const from = ctx.from;
+  if (from && from.dataset && from.dataset.a === 'more') from.setAttribute('aria-expanded', 'false');
+  if (refocus && from && from.isConnected) from.focus({ preventScroll: true });
+}
+$('ctxMenu').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-k]');
+  const it = b && !b.disabled && ctx.items.find((x) => x.k === b.dataset.k);
+  if (!it) return;
+  closeCtx(false);
+  it.run();
+});
+$('ctxMenu').addEventListener('keydown', (e) => {
+  const items = [...$('ctxMenu').querySelectorAll('button:not(:disabled)')];
+  const i = items.indexOf(document.activeElement);
+  const go = (n) => { e.preventDefault(); items[(n + items.length) % items.length].focus(); };
+  if (e.key === 'ArrowDown') go(i + 1);
+  else if (e.key === 'ArrowUp') go(i - 1);
+  else if (e.key === 'Home') go(0);
+  else if (e.key === 'End') go(items.length - 1);
+  else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeCtx(true); }
+  else if (e.key === 'Tab') closeCtx(false);
+});
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#ctxMenu,[data-a="more"]')) closeCtx(false); });
+document.addEventListener('contextmenu', (e) => { if (!e.target.closest('#tabbar')) closeCtx(false); });
+window.addEventListener('resize', () => closeCtx(false));
+// the pane header keeps search, info and images; split, width and close live here
+function openPaneMenu(btn, pane) {
+  if (!$('ctxMenu').hidden && ctx.from === btn) { closeCtx(true); return; }
+  $('widthMenu').hidden = true;
+  const items = [{ k: 'split', icon: SPLIT_ICON, label: t('pane.m_split'), run: () => { const p = addPane(); setActive(p); afterPaneChange(); } }];
+  // with three or more columns the text is narrow already and the width setting does nothing
+  if (Number(panesEl.dataset.cols) < 3) items.push({ k: 'width', icon: ICON.width, label: t('pane.m_width', { name: t(WIDTHS[ui.contentW].label) }), hint: 'Ctrl+Alt+← →', run: () => openWidthMenu(btn) });
+  items.push({ k: 'close', icon: ICON.x, label: t('pane.m_close'), run: () => closePane(pane) });
+  openCtx(items, { rect: btn.getBoundingClientRect() }, btn);
 }
 
 // =====================================================================
@@ -4309,6 +4493,10 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     stepWidth(e.key === (isRtl() ? 'ArrowLeft' : 'ArrowRight') ? 1 : -1); // wider = toward the start side
   }
+  else if (e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && ui.tab === 'sessions' && tabs.length > 1 && CCPreviewCore.tabStep(e.key, isRtl())) {
+    e.preventDefault(); // the arrow points the way the tabs run: next tab on the right in English, on the left in Arabic
+    selectTab((curTab + CCPreviewCore.tabStep(e.key, isRtl()) + tabs.length) % tabs.length);
+  }
   else if (e.ctrlKey && e.key === 'Enter') { e.preventDefault(); addPage(); }
   else if (e.altKey && e.key === 'ArrowUp' && ui.tab === 'pages') { e.preventDefault(); go(state.cur - 1); }
   else if (e.altKey && e.key === 'ArrowDown' && ui.tab === 'pages') { e.preventDefault(); go(state.cur + 1); }
@@ -4352,12 +4540,11 @@ function restoreTabs(restoring) {
   let cur = Math.max(0, Math.min(ui.vtab || 0, saved.length - 1));
   if (!saved.length) saved = [{ panes: ui.panes || [], shape: ui.shape, active: ui.activePane || 0 }];
   else if (ui.panes && ui.panes.length) saved[cur] = { panes: ui.panes, shape: ui.shape, active: ui.activePane || 0 }; // the URL is the tab being shown
-  // a session is open once: drop copies left by older versions (the same session in several tabs or columns),
-  // keeping the ones in the tab being shown; tabs left empty go
-  const seen = new Set();
+  // drop copies of the same session inside one tab (left by older versions); tabs left empty go
   const uniq = saved.map(() => []);
   const shapes = saved.map(() => []); // the layout, with the dropped copies taken out of their columns
   [cur, ...saved.map((_, i) => i).filter((i) => i !== cur)].forEach((i) => {
+    const seen = new Set(); // a session is open once per tab (Duplicate tab makes a second copy in another tab on purpose)
     const sh = validShape(saved[i].shape, saved[i].panes.length);
     let at = 0;
     (sh || [saved[i].panes.length]).forEach((n, ci) => {
