@@ -1150,3 +1150,47 @@ details.thinking .th-body { padding: 4px 12px; border-inline-start: 2px solid va
 .hcard .hc-o { margin-top: 6px; color: var(--muted); font-size: 11.5px; }
 @keyframes hcIn { from { opacity: 0; transform: translateY(2px); } }
 @media (prefers-reduced-motion: reduce) { .hcard { animation: none; } }
+
+/* ---------- session content: tool input and output, quiet events ---------- */
+details.tools > summary { flex-wrap: wrap; }
+.g-err { flex-basis: 100%; min-width: 0; padding-inline-start: 36px; color: var(--err); font-size: 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.g-err b { font-family: var(--mono); font-weight: 600; margin-inline-end: 4px; }
+details.tool pre.cmd { color: var(--fg); }
+details.tool pre.kv { color: var(--muted); }
+.t-md { margin: 4px 10px 8px; padding: 8px 12px; border-inline-start: 2px solid var(--line); font-size: 13px; color: var(--fg); max-height: 420px; overflow: auto; }
+.t-md > :first-child { margin-top: 0; } .t-md > :last-child { margin-bottom: 0; }
+.res-cut { display: block; margin: 4px 0; color: var(--faint); font-style: italic; font-family: inherit; }
+.res-links { list-style: none; margin: 4px 10px 8px; padding: 0; display: grid; gap: 4px; font-size: 12.5px; }
+.res-links li { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
+.res-links a { color: var(--accent); text-decoration: none; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.res-links a:hover { text-decoration: underline; }
+.res-links small { color: var(--faint); flex: none; }
+.res-json { margin: 4px 10px 10px; font-family: var(--mono); font-size: 12px; max-height: 420px; overflow: auto; direction: ltr; text-align: left; }
+.res-json details.jt > summary { cursor: pointer; color: var(--faint); list-style-position: inside; }
+.res-json .jr { padding-inline-start: 16px; display: flex; gap: 6px; align-items: baseline; min-width: 0; }
+.res-json .jr > details { flex: 1; min-width: 0; }
+.res-json .jk { color: var(--muted); flex: none; }
+.res-json .jk::after { content: ':'; }
+.res-json .js { color: var(--fg); white-space: pre-wrap; overflow-wrap: anywhere; }
+.res-json .jn { color: var(--accent); }
+.res-json .jb { color: var(--faint); }
+details.note.long > summary { cursor: pointer; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+details.note.long pre { font-size: 12px; max-height: 360px; overflow: auto; white-space: pre-wrap; word-break: break-word; color: var(--fg); }
+details.compact-sum { margin: -16px 0 24px; font-size: 12.5px; color: var(--muted); text-align: center; }
+details.compact-sum > summary { cursor: pointer; display: inline-block; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--line); }
+details.compact-sum > summary:hover { background: var(--hover); }
+details.compact-sum[open] { text-align: start; }
+details.compact-sum .cs-body { margin-top: 10px; padding: 12px 16px; border-radius: 10px; background: var(--panel); color: var(--fg); font-size: 13px; max-height: 480px; overflow: auto; }
+.turn-time { margin: 2px 0 14px; font-size: 11px; color: var(--faint); text-align: end; }
+.sysnote { display: flex; align-items: baseline; gap: 8px; margin: 8px 0; font-size: 12px; color: var(--faint); }
+.sysnote .sn-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--line); transform: translateY(-1px); }
+.sysnote.k-hook, .sysnote.k-goal:not(.met) { color: var(--muted); }
+.sysnote.k-hook .sn-dot { background: var(--err); }
+.sysnote.k-goal.met .sn-dot, .sysnote.k-pr .sn-dot { background: var(--live); }
+.sysnote.k-interrupt .sn-dot { background: var(--accent); }
+.sysnote a { color: var(--accent); }
+.shell-run { margin: 24px 0 4px; }
+.shell-run .who { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+.shell-run pre, .shell-out pre { margin: 0; font-size: 12px; white-space: pre-wrap; word-break: break-word; max-height: 360px; overflow: auto; }
+.shell-out { margin: 4px 0 18px; }
+.shell-out pre.err { color: var(--err); }

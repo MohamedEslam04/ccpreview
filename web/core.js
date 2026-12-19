@@ -59,12 +59,71 @@
     return t.replace(/<local-command-(stdout|stderr|caveat)>[\s\S]*?<\/local-command-\1>/g, '').trim();
   }
 
-  function toolSummary(input) {
+  const firstLine = (v) => String(v == null ? '' : v).split('\n').map((x) => x.trim()).find(Boolean) || '';
+  // "mcp__claude-in-chrome__computer" -> "claude-in-chrome · computer"; built-in tools keep their name
+  function toolLabel(name) {
+    const m = String(name || '').match(/^mcp__(.+?)__(.+)$/);
+    return m ? `${m[1].replace(/^plugin_[^_]+_/, '')} · ${m[2]}` : String(name || '');
+  }
+  // the one line a tool row shows next to its name
+  function toolSummary(input, name) {
     input = input || {};
+    const n = String(name || '');
+    let v;
+    if (n === 'SendMessage') v = [input.to, input.summary || firstLine(input.message)].filter(Boolean).join(': ');
+    else if (n === 'SubagentHandback') v = firstLine(input.message).replace(/^#+\s*/, '');
+    else if (n === 'TaskStop' || n === 'KillShell') v = input.task_id || input.shell_id || '';
+    else if (/__computer$/.test(n) && input.action) v = [input.action, input.text || (Array.isArray(input.coordinate) ? input.coordinate.join(', ') : '')].filter(Boolean).join(' ');
+    else if (/__javascript_tool$/.test(n)) v = firstLine(input.text);
     // Bash: the human description reads better than the raw command (the full command is in the details)
-    const v = input.description || input.command || input.file_path || input.notebook_path || input.pattern ||
+    else v = input.description || input.command || input.file_path || input.notebook_path || input.pattern ||
       input.url || input.query || input.skill || input.prompt || '';
+    // anything else (most MCP tools): the first text field it was given, like an issue id or a chat id
+    if (!v) v = Object.values(input).find((x) => typeof x === 'string' && x.trim()) || '';
     return String(v).split('\n')[0].slice(0, 300);
+  }
+  // A tool's input as plain "key: value" lines (a multi-line value indented under its key), instead of JSON
+  function kvText(input, skip) {
+    return Object.entries(input).filter(([k, v]) => k !== skip && v !== undefined && v !== null && v !== '').map(([k, v]) => {
+      if (typeof v === 'string') return v.includes('\n') ? `${k}:\n${v.replace(/^/gm, '  ')}` : `${k}: ${v}`;
+      return `${k}: ${JSON.stringify(v)}`;
+    }).join('\n');
+  }
+  // the field of these tools that is written prose, shown as markdown
+  const MD_FIELD = { SendMessage: 'message', SubagentHandback: 'message', Agent: 'prompt', Task: 'prompt' };
+
+  // A command's output as a terminal would leave it: no colour codes, a progress line only at its last state,
+  // and the error text without the <tool_use_error> wrapper.
+  function cleanOutput(s) {
+    s = String(s).replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, '').replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '');
+    if (s.includes('\r')) s = s.split('\n').map((l) => (l.includes('\r') ? l.split('\r').filter(Boolean).pop() || '' : l)).join('\n');
+    const m = s.match(/^\s*<tool_use_error>([\s\S]*?)<\/tool_use_error>\s*$/);
+    return m ? m[1].trim() : s;
+  }
+  // A long output keeps its start and its end (where a failure or the exit code usually is), cut at line breaks
+  function clipMid(s, n) {
+    if (s.length <= n) return s;
+    let h = s.slice(0, Math.floor(n * 0.6)), t = s.slice(s.length - Math.floor(n * 0.4));
+    const hn = h.lastIndexOf('\n'), tn = t.indexOf('\n');
+    if (hn > h.length / 2) h = h.slice(0, hn);
+    if (tn >= 0 && tn < t.length / 2) t = t.slice(tn + 1);
+    const hidden = s.slice(h.length, s.length - t.length), lines = (hidden.match(/\n/g) || []).length;
+    return `${h}\n… ${lines > 1 ? `${lines} lines hidden` : `${hidden.length} chars hidden`} …\n${t}`;
+  }
+  // JSON output for the tree view, trimmed so a huge answer stays light: long strings, lists and depth are cut
+  function pruneJson(v, depth = 0) {
+    if (typeof v === 'string') return v.length > 1000 ? v.slice(0, 1000) + '…' : v;
+    if (!v || typeof v !== 'object') return v;
+    if (depth > 8) return '…';
+    if (Array.isArray(v)) {
+      const out = v.slice(0, 100).map((x) => pruneJson(x, depth + 1));
+      if (v.length > 100) out.push(`… +${v.length - 100} more`);
+      return out;
+    }
+    const keys = Object.keys(v), out = {};
+    keys.slice(0, 100).forEach((k) => { out[k] = pruneJson(v[k], depth + 1); });
+    if (keys.length > 100) out['…'] = `+${keys.length - 100} more`;
+    return out;
   }
 
   function imagesOf(content, storeImage) {
@@ -84,7 +143,7 @@
   // carry the todo list / plan so the UI can pin it; AskUserQuestion carries the questions and options.
   function toolEvent(b, ts) {
     const input = b.input || {};
-    const ev = { k: 'tool', id: b.id, name: b.name, sum: toolSummary(input), ts };
+    const ev = { k: 'tool', id: b.id, name: b.name, sum: toolSummary(input, b.name), ts };
     const str = (v) => (typeof v === 'string' ? clip(v, MAX_DIFF) : '');
     if (b.name === 'Edit' && typeof input.old_string === 'string') {
       ev.diff = { file: input.file_path || '', edits: [{ old: str(input.old_string), new: str(input.new_string) }], all: !!input.replace_all };
@@ -113,7 +172,12 @@
     } else if ((b.name === 'TaskStop' || b.name === 'KillShell') && typeof (input.task_id || input.shell_id) === 'string') {
       ev.stop = input.task_id || input.shell_id;
     }
-    if (!ev.diff && !ev.ask) ev.input = clip(JSON.stringify(input, null, 2), MAX_INPUT);
+    if (!ev.diff && !ev.ask) {
+      const mf = MD_FIELD[b.name];
+      if ((b.name === 'Bash' || b.name === 'Monitor') && typeof input.command === 'string') { ev.cmd = true; ev.input = clip(input.command, MAX_INPUT * 2); }
+      else if (mf && typeof input[mf] === 'string') { ev.md = clip(input[mf], MAX_DIFF); ev.input = clip(kvText(input, mf), MAX_INPUT); }
+      else ev.input = clip(kvText(input), MAX_INPUT);
+    }
     return ev;
   }
 
@@ -137,9 +201,24 @@
           const { tasks, rest: text } = takeTasks(dropImageMarks(cleanPrompt(textOf(a.prompt))), ts);
           return tasks.concat(text || images.length ? [{ k: 'user', text, ts, queued: true, images: images.length ? images : undefined }] : []);
         }
+        if (a.type === 'goal_status' && a.condition) return [{ k: 'sys', kind: 'goal', ts, text: String(a.condition), met: !!a.met }];
+        if (a.type === 'hook_non_blocking_error') {
+          return [{ k: 'sys', kind: 'hook', ts, text: `${a.hookName || a.hookEvent || 'hook'}: ${firstLine(a.stderr || a.stdout)}`, code: a.exitCode }];
+        }
         return [];
       }
+      case 'pr-link':
+        return /^https:\/\//.test(o.prUrl || '') ? [{ k: 'pr', ts, n: o.prNumber, url: o.prUrl, repo: o.prRepository || '' }] : [];
       case 'system': {
+        // how long a turn took; a wakeup of a scheduled task; a notice; a Stop hook that failed
+        if (o.subtype === 'turn_duration') return Number.isFinite(o.durationMs) ? [{ k: 'turn', ts, ms: o.durationMs }] : [];
+        if (o.subtype === 'scheduled_task_fire' && o.content) return [{ k: 'sys', kind: 'sched', ts, text: String(o.content) }];
+        if (o.subtype === 'informational' && o.content) return [{ k: 'sys', kind: 'info', ts, text: String(o.content) }];
+        if (o.subtype === 'stop_hook_summary') {
+          const e = Array.isArray(o.hookErrors) ? o.hookErrors[0] : null;
+          if (!e) return [];
+          return [{ k: 'sys', kind: 'hook', ts, text: `Stop: ${firstLine(typeof e === 'string' ? e : e.error || e.message || e.stderr || JSON.stringify(e))}` }];
+        }
         if (o.subtype !== 'compact_boundary') return [];
         const m = o.compactMetadata || {};
         return [{ k: 'divider', ts, pre: m.preTokens || 0, post: m.postTokens || 0, trigger: m.trigger || '' }];
@@ -149,6 +228,8 @@
       case 'user': {
         if (o.isMeta) return [];
         const c = o.message && o.message.content;
+        // the summary written when the conversation was compacted: folded under the divider, not a message from you
+        if (o.isCompactSummary) return [{ k: 'compact', ts, text: clip(stripReminders(textOf(c)), MAX_DIFF * 2) }];
         const out = [];
         if (Array.isArray(c)) {
           for (const b of c) {
@@ -156,18 +237,42 @@
               const tr = o.toolUseResult;
               const agent = tr && typeof tr === 'object' && typeof tr.agentId === 'string' ? tr.agentId : undefined;
               const images = imagesOf(b.content, storeImage);
-              const text = clip(stripReminders(dropImageMarks(textOf(b.content))), MAX_RESULT);
+              let full = cleanOutput(stripReminders(dropImageMarks(textOf(b.content))));
+              // WebSearch puts its links on one JSON line: a list of links instead
+              let links;
+              const lm = full.match(/^Links: (\[.*\])$/m);
+              if (lm) {
+                try {
+                  links = JSON.parse(lm[1]).filter((x) => x && /^https?:\/\//.test(x.url || '')).slice(0, 30).map((x) => ({ title: String(x.title || x.url), url: x.url }));
+                  full = full.replace(lm[0], '').replace(/\n{3,}/g, '\n\n').trim();
+                } catch (e) { links = undefined; }
+              }
+              // an answer that is a JSON object or list: kept parsed for a tree view
+              let json;
+              const tt = full.trim();
+              if ((tt[0] === '{' || tt[0] === '[') && tt.length < 500000) {
+                try { const v = JSON.parse(tt); if (v && typeof v === 'object') json = pruneJson(v); } catch (e) { /* not JSON */ }
+              }
+              const text = clipMid(full, MAX_RESULT);
               // AskUserQuestion: the chosen answers, when Claude Code records them
               const answers = tr && typeof tr === 'object' && tr.answers && typeof tr.answers === 'object' ? tr.answers : undefined;
               // starting a background command / monitor answers with the id its output file is named after
               const task = tr && typeof tr === 'object' ? tr.backgroundTaskId || tr.taskId : undefined;
               const outFile = typeof task === 'string' ? (text.match(/Output is being written to: (\S+?\.output)/) || [])[1] : undefined;
               out.push({ k: 'result', id: b.tool_use_id, err: !!b.is_error, agent, text, answers, images: images.length ? images : undefined,
-                task: typeof task === 'string' ? task : undefined, out: outFile });
+                task: typeof task === 'string' ? task : undefined, out: outFile, json, links });
             }
           }
         }
         if (!out.length) {
+          const raw = textOf(c);
+          // a command you ran yourself with ! in Claude Code, and what it printed
+          const sh = raw.match(/^\s*<bash-input>([\s\S]*?)<\/bash-input>\s*$/);
+          if (sh) return [{ k: 'shell', ts, cmd: sh[1].trim() }];
+          const so = raw.match(/^\s*<bash-stdout>([\s\S]*?)<\/bash-stdout>/);
+          if (so) return [{ k: 'shellout', ts, out: clipMid(cleanOutput(so[1]).trim(), MAX_RESULT), err: clipMid(cleanOutput((raw.match(/<bash-stderr>([\s\S]*?)<\/bash-stderr>/) || [])[1] || '').trim(), MAX_RESULT) }];
+          // you stopped Claude (Esc)
+          if (/^\s*\[Request interrupted by user[^\]]*\]\s*$/.test(raw)) return [{ k: 'sys', kind: 'interrupt', ts, text: '' }];
           const images = imagesOf(c, storeImage);
           const { tasks, rest: text } = takeTasks(dropImageMarks(cleanPrompt(textOf(c))), ts);
           out.push(...tasks);
@@ -853,7 +958,7 @@
   }
 
   return {
-    PER_PROJECT, EDGE_BYTES, META_CONCURRENCY, META_V, convert, toolEvent, toolSummary, textOf, cleanPrompt, stripReminders,
+    PER_PROJECT, EDGE_BYTES, META_CONCURRENCY, META_V, convert, toolEvent, toolSummary, toolLabel, cleanOutput, clipMid, textOf, cleanPrompt, stripReminders,
     updateMeta, listSessions, cmdPaths, locateTasks, openBg, bgRunning, exitedText, BG_STALE, parsePending, parseUsage, edgeLines, mapLimit, packMeta, unpackMeta, splitLines, safeDir, safeId, basename, pendingInTranscript, textDir, preDirs,
     imageState, scanImages, mergeImages, crc32, zipStore, plainText, toolKind, toolDigest, tipPlacement, pushClosed, tabStep, tabArrowStep, tabsToClose, tabLabel, emptyPicks, agentsOpenState, orderAgents, visibleAgents, shortAgo,
     openDecision, oldestTab, lastUsedTab, histVisit, histStep, nextWaiting, wheelSteps, norm, switcherRank, moveIndex, stepIndex, treeKey, filterShortcuts,

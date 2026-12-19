@@ -48,6 +48,13 @@ npx ccpreview
 - Messages rendered as markdown: tables, code, lists. Pasted screenshots show inline.
 - Code blocks have a toolbar (copy, wrap long lines, flip direction) whose header stays pinned while you scroll a long block.
 - Tool calls grouped per turn, with the command or file in the summary and the full output one click away.
+  - A command shows on its real lines (a heredoc stays readable), other tools show their input as `key: value` lines, and a subagent's prompt, a message to another agent and a subagent's final report read as text.
+  - MCP tools read as `server · tool` with a useful summary (the click, the typed text, the issue or chat id).
+  - A long output keeps its start and its end, where the error usually is; colour codes and progress lines are cleaned up.
+  - A failed tool shows its error line under the group without opening it.
+  - A JSON answer is a tree you can fold, and WebSearch links are a list of links.
+- Small muted lines for what happened around the conversation: how long each turn took, a scheduled wakeup, a goal check, a failed hook, when you stopped Claude, and the pull request it opened (once per PR).
+- A compaction shows as one line with the token counts; what Claude kept from before is folded under it instead of looking like a message from you.
 - Diffs for `Edit`, `MultiEdit` and `Write`.
 - The plan (`ExitPlanMode`) and task list (`TodoWrite`) pinned at the top of the session, with progress.
 - `AskUserQuestion` cards that show every option and the one you picked.

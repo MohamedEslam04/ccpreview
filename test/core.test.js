@@ -1229,3 +1229,113 @@ test('shortAgo: now, minutes, hours, days', () => {
   assert.deepStrictEqual(core.shortAgo(now - 5 * 3600e3, now), { u: 'h', n: 5 });
   assert.deepStrictEqual(core.shortAgo(now - 3 * 864e5, now), { u: 'd', n: 3 });
 });
+
+// ---------- how a session's content reads: tool input, results, quiet events ----------
+const toolUse = (name, input) => core.convert(line({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'x', name, input }] } }), false)[0];
+const resultOf = (content, extra = {}) => core.convert(line({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'x', content, ...extra }] } }), false)[0];
+
+test('toolEvent: a Bash command keeps its real lines, not JSON with \\n', () => {
+  const ev = toolUse('Bash', { command: "cat <<EOF\nline1\nEOF", description: 'Write a file' });
+  assert.strictEqual(ev.cmd, true);
+  assert.strictEqual(ev.input, 'cat <<EOF\nline1\nEOF');
+  assert.strictEqual(ev.sum, 'Write a file');
+});
+
+test('toolEvent: other tools show their input as key: value lines; a multi-line value goes under its key', () => {
+  const ev = toolUse('Grep', { pattern: 'foo', path: '/src', head_limit: 5, glob: '*.js' });
+  assert.strictEqual(ev.input, 'pattern: foo\npath: /src\nhead_limit: 5\nglob: *.js');
+  const two = toolUse('Thing', { note: 'a\nb', opts: { x: 1 } });
+  assert.strictEqual(two.input, 'note:\n  a\n  b\nopts: {"x":1}');
+});
+
+test('toolEvent: a message or a prompt is markdown, with the other fields as key: value', () => {
+  const s = toolUse('SendMessage', { to: 'researcher', summary: 'assign the task', message: '**Do** this' });
+  assert.strictEqual(s.md, '**Do** this');
+  assert.strictEqual(s.input, 'to: researcher\nsummary: assign the task');
+  assert.strictEqual(s.sum, 'researcher: assign the task');
+  const h = toolUse('SubagentHandback', { message: '# Report\nAll good' });
+  assert.strictEqual(h.md, '# Report\nAll good');
+  assert.strictEqual(h.sum, 'Report');
+  const a = toolUse('Agent', { description: 'Audit', prompt: 'Read the code', subagent_type: 'Explore' });
+  assert.strictEqual(a.md, 'Read the code');
+  assert.strictEqual(a.input, 'description: Audit\nsubagent_type: Explore');
+});
+
+test('toolLabel: an MCP tool reads as "server · tool"', () => {
+  assert.strictEqual(core.toolLabel('mcp__claude-in-chrome__computer'), 'claude-in-chrome · computer');
+  assert.strictEqual(core.toolLabel('mcp__plugin_playwright_playwright__browser_click'), 'playwright · browser_click');
+  assert.strictEqual(core.toolLabel('Bash'), 'Bash');
+});
+
+test('toolSummary: MCP and agent tools get a useful one-liner, with the first text field as the fallback', () => {
+  assert.strictEqual(toolUse('mcp__claude-in-chrome__computer', { action: 'left_click', coordinate: [10, 20], tabId: 3 }).sum, 'left_click 10, 20');
+  assert.strictEqual(toolUse('mcp__claude-in-chrome__computer', { action: 'type', text: 'hello', tabId: 3 }).sum, 'type hello');
+  assert.strictEqual(toolUse('mcp__claude-in-chrome__javascript_tool', { action: 'javascript_exec', text: 'document.title\nmore', tabId: 1 }).sum, 'document.title');
+  assert.strictEqual(toolUse('TaskStop', { task_id: 'b9x' }).sum, 'b9x');
+  assert.strictEqual(toolUse('mcp__linear__get_issue', { id: 'AGH-12' }).sum, 'AGH-12');
+  assert.strictEqual(toolUse('mcp__x__y', { limit: 5, chatId: 'c1' }).sum, 'c1');
+  assert.strictEqual(toolUse('mcp__x__y', { limit: 5 }).sum, '');
+});
+
+test('result: a long output keeps its start and its end, where the error usually is', () => {
+  const text = Array.from({ length: 400 }, (_, i) => `line ${i}`).join('\n');
+  const ev = resultOf(text);
+  assert.ok(ev.text.startsWith('line 0\n'));
+  assert.ok(ev.text.endsWith('line 399'));
+  assert.match(ev.text, /… \d+ lines hidden …/);
+  assert.ok(ev.text.length < 3000);
+});
+
+test('result: ANSI colours, carriage-return progress and tool_use_error tags are cleaned', () => {
+  assert.strictEqual(resultOf('\x1b[31mred\x1b[0m done').text, 'red done');
+  assert.strictEqual(resultOf('10%\r50%\r100%\nok').text, '100%\nok');
+  const e = resultOf('<tool_use_error>File does not exist.</tool_use_error>', { is_error: true });
+  assert.strictEqual(e.text, 'File does not exist.');
+  assert.strictEqual(e.err, true);
+});
+
+test('result: JSON output is kept parsed (and trimmed) for a readable view', () => {
+  const ev = resultOf(JSON.stringify({ comments: [{ id: 1, body: 'hi' }], total: 1 }));
+  assert.deepStrictEqual(ev.json, { comments: [{ id: 1, body: 'hi' }], total: 1 });
+  const big = resultOf(JSON.stringify({ list: Array.from({ length: 300 }, (_, i) => i), s: 'x'.repeat(5000) }));
+  assert.strictEqual(big.json.list.length, 101); // 100 items and a "+200 more" marker
+  assert.strictEqual(big.json.list[100], '… +200 more');
+  assert.ok(big.json.s.length < 1100);
+  assert.strictEqual(resultOf('not json {').json, undefined);
+  assert.strictEqual(resultOf('42').json, undefined); // only objects and arrays
+});
+
+test('result: WebSearch links become a list', () => {
+  const ev = resultOf('Web search results for query: "x"\n\nLinks: [{"title":"A","url":"https://a.test"},{"title":"B","url":"https://b.test"}]\n\nSome prose');
+  assert.deepStrictEqual(ev.links, [{ title: 'A', url: 'https://a.test' }, { title: 'B', url: 'https://b.test' }]);
+  assert.ok(!ev.text.includes('Links: ['));
+});
+
+test('convert: the compaction summary is its own event, not a message from you', () => {
+  const [ev] = core.convert(line({ type: 'user', isCompactSummary: true, isVisibleInTranscriptOnly: true, timestamp: 't', message: { role: 'user', content: 'This session is being continued…' } }), false);
+  assert.deepStrictEqual(ev, { k: 'compact', ts: 't', text: 'This session is being continued…' });
+});
+
+test('convert: how long a turn took', () => {
+  assert.deepStrictEqual(core.convert(line({ type: 'system', subtype: 'turn_duration', durationMs: 179439, messageCount: 138, timestamp: 't' }), false), [{ k: 'turn', ts: 't', ms: 179439 }]);
+});
+
+test('convert: quiet events become small notes: wakeups, notices, goals, a failed hook, an interrupt, a PR link', () => {
+  const one = (o) => core.convert(line({ timestamp: 't', ...o }), false);
+  assert.deepStrictEqual(one({ type: 'system', subtype: 'scheduled_task_fire', content: 'Claude resuming /loop wakeup' }), [{ k: 'sys', kind: 'sched', ts: 't', text: 'Claude resuming /loop wakeup' }]);
+  assert.deepStrictEqual(one({ type: 'system', subtype: 'informational', content: 'Compacted while idle', level: 'notice' }), [{ k: 'sys', kind: 'info', ts: 't', text: 'Compacted while idle' }]);
+  assert.deepStrictEqual(one({ type: 'attachment', attachment: { type: 'goal_status', met: false, condition: 'All boxes ticked' } }), [{ k: 'sys', kind: 'goal', ts: 't', text: 'All boxes ticked', met: false }]);
+  assert.deepStrictEqual(one({ type: 'attachment', attachment: { type: 'hook_non_blocking_error', hookName: 'SessionStart:startup', stderr: 'Failed: node: command not found\nmore', exitCode: 127 } }),
+    [{ k: 'sys', kind: 'hook', ts: 't', text: 'SessionStart:startup: Failed: node: command not found', code: 127 }]);
+  assert.deepStrictEqual(one({ type: 'system', subtype: 'stop_hook_summary', hookErrors: ['lint failed'] }), [{ k: 'sys', kind: 'hook', ts: 't', text: 'Stop: lint failed' }]);
+  assert.deepStrictEqual(one({ type: 'system', subtype: 'stop_hook_summary', hookErrors: [] }), []);
+  assert.deepStrictEqual(one({ type: 'user', message: { role: 'user', content: '[Request interrupted by user for tool use]' } }), [{ k: 'sys', kind: 'interrupt', ts: 't', text: '' }]);
+  assert.deepStrictEqual(one({ type: 'pr-link', prNumber: 4, prUrl: 'https://github.com/o/r/pull/4', prRepository: 'o/r' }), [{ k: 'pr', ts: 't', n: 4, url: 'https://github.com/o/r/pull/4', repo: 'o/r' }]);
+  assert.deepStrictEqual(one({ type: 'pr-link', prNumber: 4, prUrl: 'javascript:alert(1)' }), []);
+});
+
+test('convert: a shell command you ran with ! and its output', () => {
+  const one = (c) => core.convert(line({ type: 'user', timestamp: 't', message: { role: 'user', content: c } }), false);
+  assert.deepStrictEqual(one('<bash-input>ls -la</bash-input>'), [{ k: 'shell', ts: 't', cmd: 'ls -la' }]);
+  assert.deepStrictEqual(one('<bash-stdout>a\nb</bash-stdout><bash-stderr></bash-stderr>'), [{ k: 'shellout', ts: 't', out: 'a\nb', err: '' }]);
+});

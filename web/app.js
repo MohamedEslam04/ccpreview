@@ -154,6 +154,32 @@ function preHtml(text, cls) {
   const lines = String(text).split('\n');
   return `<pre dir="rtl"${c(true)}><code>${lines.map((l, j) => `<span class="cl" dir="${dirs[j]}">${esc(l)}\n</span>`).join('')}</code></pre>`;
 }
+// A tool's output: the "N lines hidden" marker in your language, a JSON answer as a tree, WebSearch links as a list
+function resPre(text, cls) {
+  const html = preHtml(text, cls);
+  return /^… \d+ (lines|chars) hidden …$/m.test(text) ? html.replace(/<code>([\s\S]*)<\/code>/, (m) => m.replace(/… (\d+) (lines|chars) hidden …/g, (x, n, u) => `<span class="res-cut">${esc(t(u === 'lines' ? 'res.hidden_lines' : 'res.hidden_chars', { n: num(+n) }))}</span>`)) : html;
+}
+function jsonHtml(v, depth = 0) {
+  if (v === null || typeof v !== 'object') {
+    const cls = typeof v === 'string' ? 'js' : typeof v === 'number' ? 'jn' : 'jb';
+    return `<span class="${cls}"${typeof v === 'string' ? ` dir="${textDir(v)}"` : ''}>${esc(typeof v === 'string' ? v : JSON.stringify(v))}</span>`;
+  }
+  const arr = Array.isArray(v), entries = arr ? v.map((x, i) => [i, x]) : Object.entries(v);
+  if (!entries.length) return `<span class="jb">${arr ? '[]' : '{}'}</span>`;
+  const rows = entries.map(([k, x]) => `<div class="jr">${arr ? '' : `<span class="jk">${esc(k)}</span>`}${jsonHtml(x, depth + 1)}</div>`).join('');
+  const label = arr ? t('json.items', { n: num(v.length) }) : t('json.fields', { n: num(entries.length) });
+  const small = entries.length <= 4 && entries.every(([, x]) => x === null || typeof x !== 'object');
+  return `<details class="jt"${depth < 2 || small ? ' open' : ''}><summary>${esc(label)}</summary>${rows}</details>`;
+}
+function resHtml(ev) {
+  let h = '';
+  if (ev.links && ev.links.length) {
+    h += `<ul class="res-links">${ev.links.map((l) => `<li><a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer" dir="${textDir(l.title)}">${esc(l.title)}</a><small>${esc(l.url.replace(/^https?:\/\//, '').split('/')[0])}</small></li>`).join('')}</ul>`;
+  }
+  if (ev.json && !ev.err) h += `<div class="res-json">${jsonHtml(ev.json)}</div>`;
+  else if (ev.text) h += resPre(ev.text, ev.err ? 'err' : '');
+  return h;
+}
 // A fenced code block: a slim header with the language and the options (wrap long lines, flip the
 // direction when the guess is wrong, copy), then the <pre>. Clicks are handled by one listener on document.
 function codeBlock(code, lang) {
@@ -3334,7 +3360,9 @@ class Pane {
       if (ev.k === 'result') {
         const tl = this.tools[ev.id];
         if (tl) {
-          tl.querySelector('.res').innerHTML = ev.text ? preHtml(ev.text, ev.err ? 'err' : '') : '';
+          tl.querySelector('.res').innerHTML = resHtml(ev);
+          // the line that says what went wrong: not a bare "### Error" heading
+          if (ev.err) tl.dataset.err = (ev.text || '').split('\n').map((x) => x.replace(/^#+\s*/, '').trim()).find((x) => x && !/^error:?$/i.test(x)) || '';
           if (ev.images) {
             // screenshots stay visible under the (collapsed) tool group
             const g = tl.closest('details.tools');
@@ -3380,9 +3408,12 @@ class Pane {
         t.dataset.id = ev.id;
         if (ev.diff && ev.diff.file) t.dataset.file = ev.diff.file;
         const d = ev.diff ? diffHtml(ev.diff) : null;
-        t.innerHTML = `<summary><span class="st-ico"><span class="spin"></span></span><span class="t-name">${esc(ev.name)}</span>` +
-          `<span class="t-sum" dir="auto">${esc(ev.sum)}</span>${d ? d.stat : ''}</summary>` +
-          (d ? d.body : preHtml(ev.input)) + '<div class="res"></div>';
+        const body = d ? d.body
+          : ev.cmd ? preHtml(ev.input, 'cmd') // a command keeps its real lines
+          : ev.md ? `<div class="t-md">${md(ev.md)}</div>${ev.input ? preHtml(ev.input, 'kv') : ''}` // a prompt or a message reads as text
+          : ev.input ? preHtml(ev.input, 'kv') : '';
+        t.innerHTML = `<summary><span class="st-ico"><span class="spin"></span></span><span class="t-name" title="${esc(ev.name)}">${esc(CCPreviewCore.toolLabel(ev.name))}</span>` +
+          `<span class="t-sum" dir="auto">${esc(ev.sum)}</span>${d ? d.stat : ''}</summary>` + body + '<div class="res"></div>';
         if (ev.todos) { this.todos = ev.todos; this.renderPin(); }
         if (ev.plan) { this.plan = ev.plan; this.renderPin(); }
         g.querySelector('.tlist').append(t);
@@ -3427,13 +3458,55 @@ class Pane {
         el.className = 'task agentmsg';
         el.innerHTML = `<summary><span class="task-dot"></span><span class="task-sum" dir="auto">${esc(label)}${ev.from ? ` <code>${esc(ev.from.slice(0, 8))}</code>` : ''}</span><span class="task-time">${hhmm(ev.ts)}</span></summary><div class="task-body" dir="auto">${md(ev.detail)}</div>`;
       } else if (ev.k === 'note') {
-        el = document.createElement('div');
-        el.className = 'note';
-        el.textContent = ev.text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300);
+        // pasted text and other tagged blocks: one line, the full text folded under it when it is long
+        const flat = ev.text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+        if (flat.length <= 200) {
+          el = document.createElement('div');
+          el.className = 'note';
+          el.textContent = flat;
+        } else {
+          el = document.createElement('details');
+          el.className = 'note long';
+          el.innerHTML = `<summary dir="auto">${esc(flat.slice(0, 160))}…</summary>${preHtml(ev.text.replace(/<\/?[a-z][\w-]*(?:\s[^>]*)?>/gi, '').trim())}`;
+        }
       } else if (ev.k === 'divider') {
         el = document.createElement('div');
         el.className = 'divider';
-        el.textContent = t('msg.compacted');
+        el.textContent = ev.pre && ev.post ? t('msg.compacted_tok', { pre: fmtTok(ev.pre), post: fmtTok(ev.post) }) : t('msg.compacted');
+      } else if (ev.k === 'compact') {
+        // what Claude kept from before the compaction: folded, it is long and it is not something you wrote
+        el = document.createElement('details');
+        el.className = 'compact-sum';
+        el.innerHTML = `<summary>${t('msg.compact_summary')}</summary><div class="cs-body">${md(ev.text)}</div>`;
+      } else if (ev.k === 'turn') {
+        el = document.createElement('div');
+        el.className = 'turn-time';
+        el.textContent = t('msg.worked', { d: fmtDur(ev.ms) });
+      } else if (ev.k === 'sys') {
+        el = document.createElement('div');
+        el.className = `sysnote k-${ev.kind}${ev.kind === 'goal' && ev.met ? ' met' : ''}`;
+        const text = ev.kind === 'interrupt' ? t('sys.interrupt')
+          : ev.kind === 'hook' ? t('sys.hook', { text: ev.text }) + (ev.code ? ` (${t('sys.exit', { n: ev.code })})` : '')
+          : ev.kind === 'goal' ? t(ev.met ? 'sys.goal_met' : 'sys.goal_open', { text: ev.text })
+          : ev.text;
+        el.innerHTML = `<span class="sn-dot"></span><span dir="auto">${esc(text)}</span><span class="task-time">${hhmm(ev.ts)}</span>`;
+      } else if (ev.k === 'pr') {
+        // Claude Code writes the same PR link again on many turns: once per session is enough
+        const seen = this.body._prs || (this.body._prs = new Set());
+        if (seen.has(ev.url)) return;
+        seen.add(ev.url);
+        el = document.createElement('div');
+        el.className = 'sysnote k-pr';
+        el.innerHTML = `<span class="sn-dot"></span><span>${t('sys.pr')}</span> <a href="${esc(ev.url)}" target="_blank" rel="noopener noreferrer">${esc(`${ev.repo ? ev.repo + ' ' : ''}#${ev.n}`)}</a><span class="task-time">${hhmm(ev.ts)}</span>`;
+      } else if (ev.k === 'shell') {
+        el = document.createElement('div');
+        el.className = 'shell-run';
+        el.innerHTML = `<div class="who">${t('msg.you_ran')} · ${hhmm(ev.ts)}</div>${preHtml('$ ' + ev.cmd, 'cmd')}`;
+      } else if (ev.k === 'shellout') {
+        if (!ev.out && !ev.err) return;
+        el = document.createElement('div');
+        el.className = 'shell-out';
+        el.innerHTML = (ev.out ? resPre(ev.out, '') : '') + (ev.err ? resPre(ev.err, 'err') : '');
       }
       if (el) { frag.append(el); added++; }
     });
@@ -3685,9 +3758,12 @@ function updateGroup(g) {
   const status = pending ? '<span class="st-ico"><span class="spin"></span></span>' : bad ? `<span class="st-ico bad">${ICON.x}</span>` : `<span class="st-ico ok">${ICON.check}</span>`;
   const plain = simpleView() && digestSentence(tools);
   g.classList.toggle('plain', !!plain);
-  g.querySelector('summary').innerHTML = plain ? `${ICON.chev}${status}<span class="g-plain" dir="auto">${esc(plain)}</span>`
+  const failed = bad ? g.querySelector('details.tool.bad') : null;
+  const errLine = failed && failed.dataset.err ? `<span class="g-err" dir="auto"><b>${esc(CCPreviewCore.toolLabel(failed.dataset.name))}</b> ${esc(failed.dataset.err.slice(0, 200))}</span>` : '';
+  g.classList.toggle('has-err', !!errLine);
+  g.querySelector('summary').innerHTML = (plain ? `${ICON.chev}${status}<span class="g-plain" dir="auto">${esc(plain)}</span>`
     : `${ICON.chev}${status}<span>${tn('tools.count', n)}</span>` +
-      (last ? `<span class="g-last" dir="auto"><b>${esc(last.dataset.name)}</b> ${esc(last.dataset.sum)}</span>` : '');
+      (last ? `<span class="g-last" dir="auto"><b>${esc(CCPreviewCore.toolLabel(last.dataset.name))}</b> ${esc(last.dataset.sum)}</span>` : '')) + errLine;
 }
 // "Read 3 files, edited 1 file, ran 2 commands": the plain-words line of Simple view, from the tool rows of one group
 function digestSentence(tools) {
