@@ -26,7 +26,7 @@
   const EDGE_BYTES = 256 * 1024;
   const META_CONCURRENCY = 8; // transcripts read at once while listing
   // Bump when scanLine / emptyMeta change what they extract: meta saved by an older version is dropped.
-  const META_V = 1;
+  const META_V = 2; // 2: the meta keeps Claude's last reply
   const MAX_RESULT = 2500;
   const MAX_INPUT = 4000;
   const MAX_DIFF = 30000;
@@ -411,7 +411,7 @@
   }
 
   // ---------- session metadata (title, first prompt, cwd, turn state), updated incrementally ----------
-  const emptyMeta = () => ({ offset: 0, title: '', custom: false, prompt: '', cwd: '', state: '' });
+  const emptyMeta = () => ({ offset: 0, title: '', custom: false, prompt: '', cwd: '', state: '', reply: '' });
 
   function scanLine(m, l) {
     // turn state for notifications: working -> idle (turn ended) or asking (waiting on you)
@@ -420,6 +420,15 @@
       else if (l.includes('"type":"user","message"') && !l.includes('"isSidechain":true')) m.state = 'working';
       else if (l.includes('"type":"tool_use"') && !l.includes('"isSidechain":true') &&
                (l.includes('"name":"AskUserQuestion"') || l.includes('"name":"ExitPlanMode"'))) m.state = 'asking';
+    }
+    // Claude's last words in the main thread, on one short line (the sidebar's hover card)
+    if (l.length < 300000 && l.includes('"type":"assistant"') && l.includes('"type":"text"') && !l.includes('"isSidechain":true')) {
+      try {
+        const o = JSON.parse(l);
+        const txt = o.type === 'assistant' && o.message ? plainText(textOf(o.message.content), 200) : '';
+        if (txt) m.reply = txt;
+      } catch (e) { /* partial or odd line */ }
+      return;
     }
     if (l.length < 4000 && (l.includes('"type":"ai-title"') || l.includes('"type":"custom-title"'))) {
       try {
@@ -505,7 +514,7 @@
       const m = Array.isArray(e) && typeof e[0] === 'string' ? e[1] : null;
       if (!m || !Number.isSafeInteger(m.offset) || m.offset < 0 || typeof m.custom !== 'boolean' ||
           ['title', 'prompt', 'cwd', 'state'].some((k) => typeof m[k] !== 'string')) continue;
-      cache.set(e[0], { offset: m.offset, title: m.title, custom: m.custom, prompt: m.prompt, cwd: m.cwd, state: m.state });
+      cache.set(e[0], { offset: m.offset, title: m.title, custom: m.custom, prompt: m.prompt, cwd: m.cwd, state: m.state, reply: typeof m.reply === 'string' ? m.reply : '' });
       n++;
     }
     return n;
@@ -538,7 +547,7 @@
           bgRunning: a.bgRunning || 0, // background commands it left running after it finished (see openBg)
         })).sort((a, b) => a.born - b.born);
         const active = Math.max(f.mtime, ...agents.map((a) => a.mtime));
-        return { id: f.id, mtime: f.mtime, size: f.size, active, title: m.title || m.prompt, cwd: m.cwd, agents, state: m.state || 'idle' };
+        return { id: f.id, mtime: f.mtime, size: f.size, active, title: m.title || m.prompt, cwd: m.cwd, agents, state: m.state || 'idle', reply: m.reply || '' };
       });
       const sessions = rows.filter(Boolean);
       if (!sessions.length) continue;
@@ -680,6 +689,11 @@
     if (key !== 'ArrowLeft' && key !== 'ArrowRight') return 0;
     return (key === 'ArrowRight') !== !!rtl ? 1 : -1;
   }
+  // A key event that switches tabs: a plain Left / Right, or Alt+Shift with one. Same answer as tabStep; 0 for any other chord.
+  function tabArrowStep(e, rtl) {
+    if (e.ctrlKey || e.metaKey || e.altKey !== e.shiftKey) return 0;
+    return tabStep(e.key, rtl);
+  }
   // which tabs "Close other tabs" / "Close tabs to the end" close, as indexes
   function tabsToClose(n, i, mode) {
     return Array.from({ length: n }, (_, k) => k).filter((k) => (mode === 'others' ? k !== i : k > i));
@@ -801,6 +815,37 @@
     return tabsCount >= max ? 'full' : 'newTab';
   }
   // The tab to close to make room: the one used longest ago (`used` = a time per tab), never the current one; -1 when there is no other.
+  // the tab used most recently other than this one (the backtick key flips between the two), -1 when there is none
+  function lastUsedTab(used, cur) {
+    let best = -1;
+    used.forEach((u, i) => { if (i !== cur && (best < 0 || u > used[best])) best = i; });
+    return best;
+  }
+  // A back / forward list of visited tabs, like a browser's (the mouse's side buttons). A new visit drops the forward part.
+  function histVisit(h, item, max = 50) {
+    if (h.list[h.pos] === item) return h;
+    const list = [...h.list.slice(0, h.pos + 1), item].slice(-max);
+    return { list, pos: list.length - 1 };
+  }
+  // one step back (-1) or forward (+1), skipping tabs that were closed; null when there is nowhere to go
+  function histStep(h, d, alive) {
+    let p = h.pos + d;
+    while (p >= 0 && p < h.list.length && !alive(h.list[p])) p += d;
+    return p < 0 || p >= h.list.length ? null : { list: h.list, pos: p };
+  }
+  // the waiting session after the current one, round the list; the first when you are not on one; null when none waits
+  function nextWaiting(list, cur) {
+    if (!list.length) return null;
+    const i = list.indexOf(cur);
+    return list[(i + 1) % list.length];
+  }
+  // The mouse wheel over the tab bar: [tabs to move, what is left over]. A wheel notch (about 100) is one tab;
+  // a trackpad's small moves add up to the same.
+  function wheelSteps(acc, delta, notch = 60) {
+    acc += delta;
+    if (Math.abs(acc) < notch) return [0, acc];
+    return [Math.sign(acc), 0];
+  }
   function oldestTab(used, cur) {
     let best = -1;
     used.forEach((u, i) => { if (i !== cur && (best < 0 || u < used[best])) best = i; });
@@ -810,7 +855,7 @@
   return {
     PER_PROJECT, EDGE_BYTES, META_CONCURRENCY, META_V, convert, toolEvent, toolSummary, textOf, cleanPrompt, stripReminders,
     updateMeta, listSessions, cmdPaths, locateTasks, openBg, bgRunning, exitedText, BG_STALE, parsePending, parseUsage, edgeLines, mapLimit, packMeta, unpackMeta, splitLines, safeDir, safeId, basename, pendingInTranscript, textDir, preDirs,
-    imageState, scanImages, mergeImages, crc32, zipStore, plainText, toolKind, toolDigest, tipPlacement, pushClosed, tabStep, tabsToClose, tabLabel, emptyPicks, agentsOpenState, orderAgents, visibleAgents, shortAgo,
-    openDecision, oldestTab, norm, switcherRank, moveIndex, stepIndex, treeKey, filterShortcuts,
+    imageState, scanImages, mergeImages, crc32, zipStore, plainText, toolKind, toolDigest, tipPlacement, pushClosed, tabStep, tabArrowStep, tabsToClose, tabLabel, emptyPicks, agentsOpenState, orderAgents, visibleAgents, shortAgo,
+    openDecision, oldestTab, lastUsedTab, histVisit, histStep, nextWaiting, wheelSteps, norm, switcherRank, moveIndex, stepIndex, treeKey, filterShortcuts,
   };
 });

@@ -270,6 +270,32 @@ test('listSessions: state is working, idle or asking', async () => {
   assert.deepStrictEqual(st, { working: 'working', idle: 'idle', asking: 'asking' });
 });
 
+test('listSessions: reply is the last thing Claude wrote in the main thread, on one short line', async () => {
+  const said = (content, extra = {}) => ({ type: 'assistant', message: { role: 'assistant', content }, ...extra });
+  const ad = memAdapter({
+    p: {
+      a: { mtime: 3, lines: [userLine('go'), said([{ type: 'text', text: 'First answer' }]), said([{ type: 'thinking', thinking: 'hm' }, { type: 'text', text: '**Done.**\n\nAll   `tests` pass.' }])] },
+      b: { mtime: 2, lines: [userLine('go'), said([{ type: 'text', text: 'Mine' }]), said([{ type: 'text', text: 'from a subagent' }], { isSidechain: true }), said([{ type: 'tool_use', id: 't', name: 'Bash', input: {} }])] },
+      c: { mtime: 1, lines: [userLine('go'), said([{ type: 'text', text: 'x'.repeat(500) }])] },
+      d: { mtime: 0, lines: [userLine('no reply yet')] },
+    },
+  });
+  const [p] = await core.listSessions(ad, new Map());
+  const r = Object.fromEntries(p.sessions.map((s) => [s.id, s.reply]));
+  assert.strictEqual(r.a, 'Done. All tests pass.');
+  assert.strictEqual(r.b, 'Mine');
+  assert.ok(r.c.length <= 201 && r.c.endsWith('\u2026')); // cut short, with an ellipsis
+  assert.strictEqual(r.d, '');
+});
+
+test('unpackMeta: keeps the reply, and drops a cache from before replies were kept', () => {
+  const m = { offset: 5, title: 't', custom: false, prompt: 'p', cwd: '/', state: 'idle', reply: 'hi' };
+  const a = new Map();
+  assert.strictEqual(core.unpackMeta(a, core.packMeta(new Map([['d/s', m]]))), 1);
+  assert.strictEqual(a.get('d/s').reply, 'hi');
+  assert.strictEqual(core.unpackMeta(new Map(), { v: 1, entries: [['d/s', m]] }), 0);
+});
+
 test('listSessions: PER_PROJECT limit, and more=["*"] lists everything', async () => {
   const sessions = {};
   const n = core.PER_PROJECT + 5;
@@ -472,7 +498,7 @@ test('mapLimit: keeps result order and caps concurrency', async () => {
 });
 
 test('packMeta / unpackMeta: round trip, and anything off is ignored', () => {
-  const cache = new Map([['p/a', { offset: 120, title: 'T', custom: true, prompt: 'P', cwd: '/w', state: 'idle' }]]);
+  const cache = new Map([['p/a', { offset: 120, title: 'T', custom: true, prompt: 'P', cwd: '/w', state: 'idle', reply: 'R' }]]);
   const packed = JSON.parse(JSON.stringify(core.packMeta(cache)));
   const back = new Map();
   assert.strictEqual(core.unpackMeta(back, packed), 1);
@@ -916,6 +942,61 @@ test('tabStep: the arrow that points the way the tabs run switches to the next t
   assert.strictEqual(core.tabStep('ArrowLeft', true), 1); // in RTL the next tab is on the left
   assert.strictEqual(core.tabStep('ArrowRight', true), -1);
   assert.strictEqual(core.tabStep('ArrowUp', false), 0);
+});
+
+test('tabArrowStep: a plain Left / Right switches tabs, and so does Alt+Shift; other chords do not', () => {
+  const k = (key, m = {}) => ({ key, altKey: false, shiftKey: false, ctrlKey: false, metaKey: false, ...m });
+  assert.strictEqual(core.tabArrowStep(k('ArrowRight'), false), 1);
+  assert.strictEqual(core.tabArrowStep(k('ArrowLeft'), false), -1);
+  assert.strictEqual(core.tabArrowStep(k('ArrowLeft'), true), 1); // Arabic: the next tab is on the left
+  assert.strictEqual(core.tabArrowStep(k('ArrowRight', { altKey: true, shiftKey: true }), false), 1);
+  assert.strictEqual(core.tabArrowStep(k('ArrowRight', { ctrlKey: true, altKey: true }), false), 0); // pane width
+  assert.strictEqual(core.tabArrowStep(k('ArrowRight', { shiftKey: true }), false), 0);
+  assert.strictEqual(core.tabArrowStep(k('ArrowRight', { altKey: true }), false), 0); // browser back / forward
+  assert.strictEqual(core.tabArrowStep(k('ArrowRight', { metaKey: true }), false), 0);
+  assert.strictEqual(core.tabArrowStep(k('ArrowUp'), false), 0);
+});
+
+test('lastUsedTab: the tab used most recently before this one', () => {
+  assert.strictEqual(core.lastUsedTab([10, 30, 20], 1), 2);
+  assert.strictEqual(core.lastUsedTab([10, 30, 20], 2), 1);
+  assert.strictEqual(core.lastUsedTab([5], 0), -1);
+});
+
+test('tabHistory: back and forward like a browser; a new visit drops the forward part; closed tabs are skipped', () => {
+  let h = core.histVisit({ list: [], pos: -1 }, 'A');
+  h = core.histVisit(h, 'B');
+  h = core.histVisit(h, 'C');
+  assert.deepStrictEqual(h, { list: ['A', 'B', 'C'], pos: 2 });
+  assert.strictEqual(core.histVisit(h, 'C'), h); // the same tab again is not a new visit
+  const alive = (x) => x !== 'B';
+  const back = core.histStep(h, -1, alive);
+  assert.deepStrictEqual(back, { list: ['A', 'B', 'C'], pos: 0 }); // B was closed
+  assert.strictEqual(core.histStep(back, -1, alive), null);
+  assert.deepStrictEqual(core.histStep(back, 1, alive), { list: ['A', 'B', 'C'], pos: 2 });
+  assert.deepStrictEqual(core.histVisit(back, 'D'), { list: ['A', 'D'], pos: 1 });
+  const big = Array.from({ length: 60 }, (_, i) => i).reduce((x, i) => core.histVisit(x, i), { list: [], pos: -1 });
+  assert.strictEqual(big.list.length, 50);
+  assert.strictEqual(big.pos, 49);
+});
+
+test('nextWaiting: the next session waiting for you after the one you are on, round the list', () => {
+  const w = ['a', 'b', 'c'];
+  assert.strictEqual(core.nextWaiting(w, 'a'), 'b');
+  assert.strictEqual(core.nextWaiting(w, 'c'), 'a');
+  assert.strictEqual(core.nextWaiting(w, 'x'), 'a'); // not on a waiting one: the first
+  assert.strictEqual(core.nextWaiting(w, null), 'a');
+  assert.strictEqual(core.nextWaiting(['a'], 'a'), 'a');
+  assert.strictEqual(core.nextWaiting([], 'a'), null);
+});
+
+test('wheelSteps: one tab per notch, a trackpad adds up small moves, the sign is the direction', () => {
+  let acc = 0, n;
+  [n, acc] = core.wheelSteps(acc, 100); assert.strictEqual(n, 1); assert.strictEqual(acc, 0);
+  [n, acc] = core.wheelSteps(acc, -120); assert.strictEqual(n, -1);
+  [n, acc] = core.wheelSteps(0, 20); assert.strictEqual(n, 0); assert.strictEqual(acc, 20);
+  [n, acc] = core.wheelSteps(acc, 20); assert.strictEqual(n, 0);
+  [n, acc] = core.wheelSteps(acc, 20); assert.strictEqual(n, 1); assert.strictEqual(acc, 0);
 });
 
 test('tabsToClose: others, or everything after this tab', () => {

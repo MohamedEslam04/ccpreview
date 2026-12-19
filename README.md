@@ -28,11 +28,14 @@ npx ccpreview
 - Session list grouped by project or by day (the "By project | By day" switch), with filters on one line: live, waiting for you, open, pinned, a date range and a title search. When nothing matches, "Clear filters" resets them.
 - Up to 12 sessions side by side: stack panes in a column and the view scrolls down when they don't fit. Drag a pane's header to move it beside, above or below another one (like VS Code).
 - Clicking a session opens it in its own tab, so it never replaces the one you are reading. A session that is already open takes you to its tab, and an empty tab is filled. Shift+click opens it in place of the current one, Ctrl+click beside it. Right-click a session for the same choices, pin and copy link.
+- Press `a` to jump to the next session waiting for your answer (again for the one after).
+- Rest the mouse on a session in the sidebar to see its state and Claude's last reply without opening it.
 - `Ctrl+K` opens a quick switcher: type part of a title and press Enter. In the sidebar, the session you are reading has an accent bar and the list scrolls to it; sessions open in other tabs have a small dot. The pane's `⋯` menu has "Show in sidebar".
 - Every menu item and button that has a shortcut shows it, and `?` lists them all.
 - Tabs: the tab bar shows as soon as a session is open. Each tab keeps its own layout, tabs can be dragged to reorder, and they come back after a reload.
   - A tab shows an orange dot when its session is waiting for you, a count of new messages while you are on another tab, a mark for a subagent, and "Missing session" for one that was deleted or moved.
-  - Right-click a tab to close it, close the others, close the tabs after it, duplicate it or reopen a closed tab. `Alt+Shift+Left` / `Alt+Shift+Right` move between tabs, `Alt+T` opens one, `Alt+W` closes it and `Alt+Shift+T` reopens the last closed one.
+  - Right-click a tab to close it, close the others, close the tabs after it, duplicate it or reopen a closed tab. `Left` / `Right` move between tabs (`Alt+Shift+Left` / `Alt+Shift+Right` too, even from the sidebar), `1`–`8` jump to that tab and `9` to the last one, `` ` `` goes back to the tab you were on before, `Alt+T` opens one, `Alt+W` closes it and `Alt+Shift+T` reopens the last closed one.
+  - With the mouse: double-click the empty part of the tab bar for a new tab, turn the wheel over it to move between tabs, and use the mouse's back / forward buttons to go back and forth through the tabs you visited.
   - A new tab (`+`) has a search box, the live and waiting sessions and the 8 most recent ones.
 - A session's header keeps search, info and images in view; split, width and close are in its `⋯` menu.
 - The first visit shows four short tips (Settings, Show tips, brings them back).
@@ -212,7 +215,11 @@ Press `?` in the app to see this list, searchable and in your language. Menus an
 | `Alt+T` | New tab |
 | `Alt+Shift+T` | Reopen the last closed tab |
 | `Alt+W` | Close this tab |
-| `Alt+Shift+←`, `Alt+Shift+→` | Previous / next tab |
+| `←`, `→` (or `Alt+Shift+←`, `Alt+Shift+→`) | Previous / next tab (a plain arrow in the sidebar opens or closes a project instead) |
+| `1`–`8`, `9` | Go to that tab / the last tab |
+| `` ` `` | Back to the tab you were on before |
+| `a` | Go to the next session waiting for you |
+| `[`, `]` | Previous / next session in a split tab |
 | `/` | Filter the session list |
 | `↑`, `↓` | Move between sessions in the sidebar (press Tab to get into the list) |
 | `Enter`, `Shift+Enter`, `Ctrl+Enter` | In the sidebar list: open (new tab) / open here / beside |

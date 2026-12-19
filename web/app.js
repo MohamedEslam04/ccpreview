@@ -20,7 +20,11 @@ const SHORTCUTS = [
     { keys: [['Alt', 'T']], id: 'newtab', label: 'keys.r_newtab' },
     { keys: [['Alt', 'Shift', 'T']], id: 'reopentab', label: 'keys.r_reopen' },
     { keys: [['Alt', 'W']], id: 'closetab', label: 'keys.r_closetab' },
-    { keys: [['Alt', 'Shift', '←'], ['Alt', 'Shift', '→']], id: 'tabstep', label: 'keys.r_tabstep' },
+    { keys: [['←'], ['→']], id: 'tabstep', label: 'keys.r_tabstep' },
+    { keys: [['1–8'], ['9']], id: 'tabnum', label: 'keys.r_tabnum' },
+    { keys: [['`']], id: 'lasttab', label: 'keys.r_lasttab' },
+    { keys: [['a']], id: 'waiting', label: 'keys.r_waiting' },
+    { keys: [['['], [']']], id: 'panestep', label: 'keys.r_panestep' },
     { keys: [['/']], id: 'filter', label: 'keys.r_filter' },
     { keys: [['↑'], ['↓']], id: 'list', label: 'keys.r_list' },
     { keys: [['Enter'], ['Shift', 'Enter'], ['Ctrl', 'Enter']], id: 'list_open', label: 'keys.r_list_open' },
@@ -1238,9 +1242,12 @@ function newTabObj() {
   wireGrid(grid);
   return { panes: [], shape: [], activePane: null, grid, unread: 0, usedAt: Date.now() };
 }
+let tabHist = { list: [], pos: -1 }; // the tabs you visited, for the mouse's back / forward buttons
+let histNav = false; // stepping through tabHist: not a new visit
 function bindTab(i) {
   curTab = i;
   const tb = tabs[i];
+  if (!histNav) tabHist = CCPreviewCore.histVisit(tabHist, tb);
   tb.unread = 0;
   tb.usedAt = Date.now(); // for "close the oldest tab"
   panes = tb.panes;
@@ -1503,7 +1510,7 @@ function sessRow(p, s, now, withProject) {
   const isAct = on && act && act.dir === p.dir && act.id === s.id && !act.agent;
   const pin = isPinned(s);
   // the one in the active column is "current"; the ones open in other columns or tabs only get a small marker
-  let html = `<div class="sess${on ? ' on' : ''}${isAct ? ' act' : ''}${pin ? ' pinned' : ''}" role="button" tabindex="-1"${isAct ? ' aria-current="true"' : ''} data-dir="${esc(p.dir)}" data-id="${esc(s.id)}" title="${esc(s.title + (on && !isAct ? '\n' + t('sess.is_open') : ''))}">` +
+  let html = `<div class="sess${on ? ' on' : ''}${isAct ? ' act' : ''}${pin ? ' pinned' : ''}" role="button" tabindex="-1"${isAct ? ' aria-current="true"' : ''} data-dir="${esc(p.dir)}" data-id="${esc(s.id)}">` + // its tooltip is the hover card (showHoverCard)
     `<span class="dot${live ? ' live' : ''}"></span><div class="st"><div class="stt" dir="${textDir(s.title)}">${esc(s.title)}</div>` +
     `<div class="sm${live ? ' live' : ''}">${s.state === 'asking' ? `<span class="ask-badge">${t('state.asking')}</span>` : live ? t('state.live') : ago(s.active || s.mtime)}` +
     `${withProject ? ` · <span class="sm-proj">${esc(p.name)}</span>` : ''}</div></div>` +
@@ -1910,6 +1917,49 @@ sessList.addEventListener('contextmenu', (e) => {
 ['wheel', 'touchmove', 'pointerdown'].forEach((ev) => sessList.addEventListener(ev, () => { sideScrolledAt = Date.now(); }, { passive: true }));
 sessList.addEventListener('pointerdown', () => sessList.classList.remove('kbd'), { passive: true });
 sessList.addEventListener('keydown', (e) => { if (/^(Page|Arrow|Home|End)/.test(e.key)) sideScrolledAt = Date.now(); });
+
+// ---------- hover card: rest the mouse on a session for its state and Claude's last reply, without opening it ----------
+const hoverCard = document.createElement('div');
+hoverCard.className = 'hcard';
+hoverCard.hidden = true;
+hoverCard.setAttribute('role', 'tooltip');
+document.body.append(hoverCard);
+let hoverTimer = 0, hoverRow = null;
+function hideHoverCard() {
+  clearTimeout(hoverTimer);
+  hoverRow = null;
+  hoverCard.hidden = true;
+}
+function showHoverCard(row) {
+  const f = row.isConnected && findSession(row.dataset.dir, row.dataset.id);
+  if (!f) return;
+  const { p, s } = f, live = Date.now() - (s.active || s.mtime) < 90e3; // the same "live" as the row's dot
+  const state = s.state === 'asking' ? `<span class="ask-badge">${t('state.asking')}</span>`
+    : live ? `<span class="hc-live">${t('state.live')}</span>` : esc(ago(s.active || s.mtime));
+  hoverCard.innerHTML = `<div class="hc-t" dir="${textDir(s.title)}">${esc(s.title)}</div>` +
+    `<div class="hc-m">${state} · <span dir="auto">${esc(p.name)}</span></div>` +
+    (s.reply ? `<div class="hc-r" dir="${textDir(s.reply)}">${esc(s.reply)}</div>` : `<div class="hc-r none">${t('hover.no_reply')}</div>`) +
+    (shown(p.dir, s.id, '') && !row.classList.contains('act') ? `<div class="hc-o">${t('sess.is_open')}</div>` : '');
+  hoverCard.hidden = false;
+  // beside the sidebar, level with the row
+  const r = row.getBoundingClientRect(), side = sessList.getBoundingClientRect();
+  const pos = CCPreviewCore.tipPlacement({
+    rect: { left: side.left, right: side.right, top: r.top, bottom: r.bottom },
+    pop: { w: hoverCard.offsetWidth, h: hoverCard.offsetHeight }, view: { w: innerWidth, h: innerHeight }, rtl: isRtl(), beside: true, gap: 6,
+  });
+  hoverCard.style.left = `${pos.left}px`;
+  hoverCard.style.top = `${pos.top}px`;
+}
+sessList.addEventListener('mouseover', (e) => {
+  const row = e.target.closest('.sess');
+  if (row && row === hoverRow) return;
+  hideHoverCard();
+  if (!row || row.dataset.agent) return; // a subagent row keeps its own tooltip
+  hoverRow = row;
+  hoverTimer = setTimeout(() => showHoverCard(row), 450);
+});
+sessList.addEventListener('mouseleave', hideHoverCard);
+['scroll', 'pointerdown', 'keydown', 'wheel'].forEach((ev) => sessList.addEventListener(ev, hideHoverCard, { passive: true }));
 
 // ---------- which row is the session you are in ----------
 const rowFor = (k) => [...sessList.querySelectorAll('.sess')].find((el) => el.dataset.dir === k.dir && el.dataset.id === k.id && (el.dataset.agent || '') === (k.agent || ''));
@@ -3754,7 +3804,7 @@ document.addEventListener('dragend', () => {
 // A plain mouse wheel over a strip that only scrolls sideways (the subagent chips, the tab bar) scrolls it
 // sideways, so Shift is not needed. A strip with nothing to scroll leaves the wheel to the page.
 document.addEventListener('wheel', (e) => {
-  const strip = e.target.closest && e.target.closest('.pagents, .pbg, #tabbar, #sessFilters');
+  const strip = e.target.closest && e.target.closest('.pagents, .pbg, #sessFilters'); // the tab bar's wheel switches tabs (below)
   if (!strip || e.ctrlKey || Math.abs(e.deltaX) > Math.abs(e.deltaY) || strip.scrollWidth <= strip.clientWidth) return;
   const rtl = getComputedStyle(strip).direction === 'rtl';
   const d = (e.deltaMode === 1 ? e.deltaY * 32 : e.deltaY) * (rtl ? -1 : 1); // in RTL the end of the strip is at scrollLeft <= 0
@@ -3890,6 +3940,31 @@ function moveTab(from, to) {
   curTab = tabs.indexOf(cur);
   persistPanes();
 }
+// the mouse's back / forward buttons: the tab you were on before / after, like a browser's history
+function stepTabHistory(d) {
+  const h = CCPreviewCore.histStep(tabHist, d, (x) => tabs.includes(x));
+  if (!h) return;
+  tabHist = h;
+  histNav = true;
+  try { selectTab(tabs.indexOf(h.list[h.pos])); } finally { histNav = false; }
+}
+// [ / ]: the previous / next session in a split tab
+function stepPane(d) {
+  if (panes.length < 2) return;
+  const p = panes[(panes.indexOf(activePane) + d + panes.length) % panes.length];
+  setActive(p);
+  p.el.scrollIntoView({ block: 'nearest' });
+}
+// a: the next session waiting for your answer (the latest first), opened or brought to front
+function openNextWaiting() {
+  const rows = (sess.list || []).flatMap((p) => p.sessions.filter((s) => s.state === 'asking').map((s) => ({ p, s })))
+    .sort((a, b) => (b.s.active || b.s.mtime) - (a.s.active || a.s.mtime));
+  if (!rows.length) { toast(t('wait.none')); return; }
+  const k = activePane && activePane.key && !activePane.key.agent ? `${activePane.key.dir}/${activePane.key.id}` : null;
+  const next = CCPreviewCore.nextWaiting(rows.map(({ p, s }) => `${p.dir}/${s.id}`), k);
+  const { p, s } = rows.find((r) => `${r.p.dir}/${r.s.id}` === next);
+  openIn({ dir: p.dir, id: s.id, title: s.title });
+}
 // go to the tab that holds this pane and make it the active one
 function focusPane(p) {
   const i = tabs.findIndex((tb, j) => (j === curTab ? panes : tb.panes).includes(p));
@@ -3924,6 +3999,19 @@ tabbarEl.addEventListener('contextmenu', (e) => {
   ], { x: e.clientX, y: e.clientY }, tab);
 });
 tabbarEl.addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); }); // no autoscroll cursor
+// double-click the empty part of the bar: a new tab, like a browser
+tabbarEl.addEventListener('dblclick', (e) => { if (!e.target.closest('.vtab, button')) addTab(); });
+// the wheel over the bar moves one tab per notch (down = the next tab), stopping at the ends
+let tabWheel = 0;
+tabbarEl.addEventListener('wheel', (e) => {
+  if (e.ctrlKey || tabs.length < 2) return;
+  e.preventDefault();
+  const d = (Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX) * (e.deltaMode === 1 ? 32 : 1);
+  let n;
+  [n, tabWheel] = CCPreviewCore.wheelSteps(tabWheel, d);
+  const to = Math.max(0, Math.min(tabs.length - 1, curTab + n));
+  if (n && to !== curTab) selectTab(to);
+}, { passive: false });
 tabbarEl.addEventListener('auxclick', (e) => {
   const tab = e.target.closest('.vtab');
   if (tab && e.button === 1) { e.preventDefault(); closeTab(+tab.dataset.i); }
@@ -4899,6 +4987,23 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if (!search.hidden) return;
+  // single keys on the Sessions tab (by key position, so they work with an Arabic keyboard layout too)
+  if (ui.tab === 'sessions' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && !typing && !tips.on &&
+      !e.target.closest('[role=menu], [role=listbox], [role=dialog]')) {
+    const c = e.code;
+    if (/^Digit[1-9]$/.test(c)) { // 1-8: that tab, 9: the last one
+      const n = +c.slice(5), i = n === 9 ? tabs.length - 1 : n - 1;
+      if (tabs.length > 1 && i < tabs.length) { e.preventDefault(); selectTab(i); }
+      return;
+    }
+    if (c === 'Backquote') {
+      const i = CCPreviewCore.lastUsedTab(tabs.map((x) => x.usedAt), curTab);
+      if (i >= 0) { e.preventDefault(); selectTab(i); }
+      return;
+    }
+    if (c === 'KeyA') { e.preventDefault(); openNextWaiting(); return; }
+    if ((c === 'BracketLeft' || c === 'BracketRight') && panes.length > 1) { e.preventDefault(); stepPane(c === 'BracketRight' ? 1 : -1); return; }
+  }
   if (e.key === '/' && ui.tab === 'sessions' && !e.ctrlKey && !e.altKey && !e.target.closest('input,textarea,select,[contenteditable]')) {
     e.preventDefault();
     if (ui.collapsed) setCollapsed(false);
@@ -4918,9 +5023,12 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     stepWidth(e.key === (isRtl() ? 'ArrowLeft' : 'ArrowRight') ? 1 : -1); // wider = toward the start side
   }
-  else if (e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && ui.tab === 'sessions' && tabs.length > 1 && CCPreviewCore.tabStep(e.key, isRtl())) {
-    e.preventDefault(); // the arrow points the way the tabs run: next tab on the right in English, on the left in Arabic
-    selectTab((curTab + CCPreviewCore.tabStep(e.key, isRtl()) + tabs.length) % tabs.length);
+  else if (ui.tab === 'sessions' && tabs.length > 1 && CCPreviewCore.tabArrowStep(e, isRtl()) && !e.defaultPrevented &&
+           (e.altKey || (!typing && !tips.on && !e.target.closest('#sessList, [role=menu], [role=listbox], [role=dialog]')))) {
+    // Left / Right (or Alt+Shift with them) switch tabs; a plain arrow leaves the sidebar, menus and dialogs their own arrows.
+    // The arrow points the way the tabs run: next tab on the right in English, on the left in Arabic
+    e.preventDefault();
+    selectTab((curTab + CCPreviewCore.tabArrowStep(e, isRtl()) + tabs.length) % tabs.length);
   }
   else if (e.ctrlKey && e.key === 'Enter' && ui.tab === 'pages') { e.preventDefault(); addPage(); }
   else if (e.altKey && e.key === 'ArrowUp' && ui.tab === 'pages') { e.preventDefault(); go(state.cur - 1); }
@@ -4930,6 +5038,15 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     activePane.nav(e.key === 'End' ? 'last' : e.key === 'Home' ? 'first' : e.key === 'ArrowUp' ? 'prev' : 'next');
   }
+});
+// the mouse's side buttons on the Sessions tab: back / forward through the tabs you visited (instead of leaving the page)
+const sideButton = (e) => (e.button === 3 ? -1 : e.button === 4 ? 1 : 0);
+document.addEventListener('mousedown', (e) => { if (ui.tab === 'sessions' && sideButton(e)) e.preventDefault(); });
+document.addEventListener('mouseup', (e) => {
+  const d = sideButton(e);
+  if (ui.tab !== 'sessions' || !d) return;
+  e.preventDefault();
+  stepTabHistory(d);
 });
 window.addEventListener('hashchange', () => {
   const before = { panes: JSON.stringify((ui.panes || []).map(keyOf)), cur: state.cur };
