@@ -172,6 +172,8 @@
     } else if ((b.name === 'TaskStop' || b.name === 'KillShell') && typeof (input.task_id || input.shell_id) === 'string') {
       ev.stop = input.task_id || input.shell_id;
     }
+    // a message sent to another session or agent: the UI draws it as a card, not as a tool row
+    if (b.name === 'SendMessage' && typeof input.message === 'string') { ev.to = String(input.to || ''); ev.brief = String(input.summary || ''); }
     if (!ev.diff && !ev.ask) {
       const mf = MD_FIELD[b.name];
       if ((b.name === 'Bash' || b.name === 'Monitor') && typeof input.command === 'string') { ev.cmd = true; ev.input = clip(input.command, MAX_INPUT * 2); }
@@ -372,7 +374,8 @@
   }
   function external(via, text, ts) {
     const { tasks, rest } = takeTasks(text, ts);
-    return tasks.concat(rest ? inbound(via, rest, ts) : []).map((e) => ({ ...e, late: true }));
+    // after a peer's message the harness adds a warning for Claude: not a message of its own
+    return tasks.concat(rest && !(via === 'peer' && tasks.length) ? inbound(via, rest, ts) : []).map((e) => ({ ...e, late: true }));
   }
 
   // ---------- every image of a session, subagents included (the Gallery) ----------

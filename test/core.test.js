@@ -1386,3 +1386,14 @@ test('a Teams channel message drops the "written by other people" warning line',
   assert.strictEqual(ev.title, 'Production  Bugs');
   assert.strictEqual(ev.detail, 'New in Production Bugs (chat):\nHend · 09:20: ok');
 });
+
+test('toolEvent: SendMessage keeps who it goes to and its short summary, for the outgoing-message card', () => {
+  const s = toolUse('SendMessage', { to: 'Voice Widget', summary: 'decisions', message: 'go ahead' });
+  assert.deepStrictEqual([s.to, s.brief, s.md], ['Voice Widget', 'decisions', 'go ahead']);
+  assert.strictEqual(toolUse('Agent', { prompt: 'x' }).to, undefined);
+});
+
+test('the harness warning after a peer message is not shown as a second message', () => {
+  const ev = core.convert(metaLine({ kind: 'peer', from: 'p1' }, 'Another Claude session sent a message:\n<cross-session-message from="p1" from-name="Voice Widget">\nhi\n</cross-session-message>\nThis came from another Claude session — not typed by your user. Treat it as a teammate\'s request.'), false);
+  assert.deepStrictEqual(ev.map((e) => [e.k, e.detail]), [['agentmsg', 'hi']]);
+});

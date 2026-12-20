@@ -113,7 +113,7 @@ const ICON = {
   inAgent: '<svg viewBox="0 0 24 24"><rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 8V4M9.5 13v1.5M14.5 13v1.5"/></svg>',
   inPeer: '<svg viewBox="0 0 24 24"><path d="M4 8h13l-3-3M20 16H7l3 3"/></svg>',
   inChan: '<svg viewBox="0 0 24 24"><path d="M21 4 3 11l6 2.5L11.5 20l2.5-4.5L21 4zM9 13.5 21 4"/></svg>',
-  inSched: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+  inOut: '<svg viewBox="0 0 24 24"><path d="M5 19 19 5M9 5h10v10"/></svg>',
   inCoord: '<svg viewBox="0 0 24 24"><path d="M5 15V9l11-5v16L5 15zM16 9.5a3 3 0 0 1 0 5M7 15l1.5 5"/></svg>',
   x: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>',
   chev: '<svg class="chev" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>',
@@ -550,12 +550,19 @@ function mdList(lines, i) {
     const top = stack[stack.length - 1];
     if (!top || it.ind > top.ind) {
       const tag = it.ord ? 'ol' : 'ul';
-      stack.push({ ind: it.ind, tag });
-      html += `<${tag} dir="${textDir(items.map((x) => x.text).join(' ')) === 'ltr' ? 'ltr' : 'rtl'}"${it.ord && it.start !== 1 ? ` start="${it.start}"` : ''}>`;
+      const dir = textDir(items.map((x) => x.text).join(' ')) === 'ltr' ? 'ltr' : 'rtl';
+      stack.push({ ind: it.ind, tag, dir });
+      html += `<${tag} dir="${dir}"${it.ord && it.start !== 1 ? ` start="${it.start}"` : ''}>`;
     } else {
       html += '</li>';
     }
-    html += `<li dir="${textDir(it.text)}">` + it.parts.map((p) => (p.code !== undefined ? codeBlock(p.code, p.lang) : p.lines.map(inline).join('<br>'))).join('');
+    // the marker and the indent follow the list; an item in the other language is isolated inside the line, so its
+    // bullet stays beside the others instead of jumping to the far side
+    // (by the item's first letter, so "Arabic: <arabic text>" in an English list keeps its label first)
+    const first = (it.text.match(/[A-Za-z\u00C0-\u024F]|[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFC]/) || [''])[0];
+    const idir = !first ? 'auto' : /[A-Za-z\u00C0-\u024F]/.test(first) ? 'ltr' : 'rtl', ldir = stack[stack.length - 1].dir;
+    const lang = (x) => (idir !== 'auto' && idir !== ldir ? `<span class="li-t" dir="${idir}">${x}</span>` : x);
+    html += '<li>' + it.parts.map((p) => (p.code !== undefined ? codeBlock(p.code, p.lang) : lang(p.lines.map(inline).join('<br>')))).join('');
   });
   while (stack.length) html += '</li></' + stack.pop().tag + '>';
   return { html, i };
@@ -3372,6 +3379,10 @@ class Pane {
         markAnswers(this.tools[ev.id], ev);
         return;
       }
+      if (ev.k === 'result' && this.tools[ev.id] && this.tools[ev.id].classList.contains('inb-out')) {
+        if (ev.err) this.tools[ev.id].classList.add('failed'); // it did not reach the other session
+        return;
+      }
       if (ev.k === 'result') {
         const tl = this.tools[ev.id];
         if (tl) {
@@ -3397,6 +3408,17 @@ class Pane {
           }
           touched.add(tl.closest('details.tools'));
         }
+        return;
+      }
+      if (ev.k === 'tool' && ev.to !== undefined && ev.md) {
+        // a message you (Claude) sent to another session or agent: its own card, like the ones that come in
+        this.pendingUser = null;
+        this.group = null;
+        const card = inboundCard({ k: 'outmsg', ts: ev.ts, to: ev.to, brief: ev.brief, detail: ev.md });
+        card.classList.add('inb-out');
+        this.tools[ev.id] = card;
+        frag.append(card);
+        added++;
         return;
       }
       if (ev.k === 'tool' && ev.ask) {
@@ -3488,8 +3510,6 @@ class Pane {
         el = document.createElement('div');
         el.className = 'turn-time';
         el.textContent = t('msg.worked', { d: fmtDur(ev.ms) });
-      } else if (ev.k === 'sys' && ev.kind === 'sched') {
-        el = inboundCard({ k: 'sched', ts: ev.ts, text: ev.text }); // a scheduled task or wakeup started this turn
       } else if (ev.k === 'sys') {
         el = document.createElement('div');
         el.className = `sysnote k-${ev.kind}${ev.kind === 'goal' && ev.met ? ' met' : ''}`;
@@ -3545,11 +3565,14 @@ class Pane {
 const CHANNEL_NAMES = { ironteams: 'Teams', telegram: 'Telegram' };
 function inboundCard(ev) {
   let tone, ico, tag, sum = '', open = false;
-  if (ev.k === 'sched') {
-    tone = 'sched'; ico = ICON.inSched; tag = t('msg.in_sched'); sum = ev.text;
+  let quiet = false;
+  if (ev.k === 'outmsg') {
+    tone = 'out'; ico = ICON.inOut; tag = t('msg.out_to', { to: ev.to || '—' }); sum = ev.brief; open = ev.detail.length <= 400;
   } else if (ev.k === 'task') {
     tone = { completed: 'ok', failed: 'bad', killed: 'bad' }[ev.status] || 'stop';
     ico = ICON.inTask; tag = t('msg.in_task'); sum = ev.summary || ev.status || ev.taskId;
+    // only an agent's result or a failure needs a card; a command or watcher that ended fine is one quiet line
+    quiet = tone === 'ok' && !/^Agent\b/.test(ev.summary || '');
   } else if (ev.k === 'agentmsg') {
     tone = ev.sub ? 'agent' : 'peer';
     ico = ev.sub ? ICON.inAgent : ICON.inPeer; tag = t(ev.sub ? 'msg.subagent_report' : 'msg.agent_message');
@@ -3563,7 +3586,7 @@ function inboundCard(ev) {
   }
   const detail = ev.detail;
   const el = document.createElement(detail ? 'details' : 'div');
-  el.className = `inb tone-${tone}`;
+  el.className = `inb tone-${tone}${quiet ? ' quiet' : ''}`;
   el.title = t('msg.in_tip');
   if (open) el.open = true;
   const head = `<span class="inb-ico">${ico}</span><span class="inb-tag">${esc(tag)}</span>` +
