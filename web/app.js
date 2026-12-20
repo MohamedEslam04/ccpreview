@@ -113,6 +113,7 @@ const ICON = {
   inAgent: '<svg viewBox="0 0 24 24"><rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 8V4M9.5 13v1.5M14.5 13v1.5"/></svg>',
   inPeer: '<svg viewBox="0 0 24 24"><path d="M4 8h13l-3-3M20 16H7l3 3"/></svg>',
   inChan: '<svg viewBox="0 0 24 24"><path d="M21 4 3 11l6 2.5L11.5 20l2.5-4.5L21 4zM9 13.5 21 4"/></svg>',
+  inSched: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
   inCoord: '<svg viewBox="0 0 24 24"><path d="M5 15V9l11-5v16L5 15zM16 9.5a3 3 0 0 1 0 5M7 15l1.5 5"/></svg>',
   x: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>',
   chev: '<svg class="chev" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>',
@@ -3487,6 +3488,8 @@ class Pane {
         el = document.createElement('div');
         el.className = 'turn-time';
         el.textContent = t('msg.worked', { d: fmtDur(ev.ms) });
+      } else if (ev.k === 'sys' && ev.kind === 'sched') {
+        el = inboundCard({ k: 'sched', ts: ev.ts, text: ev.text }); // a scheduled task or wakeup started this turn
       } else if (ev.k === 'sys') {
         el = document.createElement('div');
         el.className = `sysnote k-${ev.kind}${ev.kind === 'goal' && ev.met ? ' met' : ''}`;
@@ -3542,13 +3545,15 @@ class Pane {
 const CHANNEL_NAMES = { ironteams: 'Teams', telegram: 'Telegram' };
 function inboundCard(ev) {
   let tone, ico, tag, sum = '', open = false;
-  if (ev.k === 'task') {
+  if (ev.k === 'sched') {
+    tone = 'sched'; ico = ICON.inSched; tag = t('msg.in_sched'); sum = ev.text;
+  } else if (ev.k === 'task') {
     tone = { completed: 'ok', failed: 'bad', killed: 'bad' }[ev.status] || 'stop';
     ico = ICON.inTask; tag = t('msg.in_task'); sum = ev.summary || ev.status || ev.taskId;
   } else if (ev.k === 'agentmsg') {
     tone = ev.sub ? 'agent' : 'peer';
     ico = ev.sub ? ICON.inAgent : ICON.inPeer; tag = t(ev.sub ? 'msg.subagent_report' : 'msg.agent_message');
-    sum = ev.from ? ev.from.slice(0, 8) : '';
+    sum = ev.name || (ev.from ? ev.from.slice(0, 8) : '');
     open = !ev.sub && ev.detail.length <= 400;
   } else if (ev.via === 'coordinator') {
     tone = 'coord'; ico = ICON.inCoord; tag = t('msg.in_coord'); open = ev.detail.length <= 400;

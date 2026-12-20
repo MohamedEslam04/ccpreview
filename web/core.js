@@ -325,13 +325,16 @@
   // A subagent's final report (or a message from another Claude session) arrives as an <agent-message> block,
   // not as something the user typed. The harness indents every line of the report and puts a warning frame in
   // front of it; the terminal shows it as a short line, so do we: the frame is dropped, the report de-indented.
-  const AGENT_HEAD = /^\s*(?:Another Claude session sent a message:\s*)?<agent-message(?:\s+from="([^"]*)")?>([\s\S]*?)<\/agent-message>/;
+  // (another session's message comes as <cross-session-message from-name="...">, a subagent's as <agent-message from="...">)
+  const AGENT_HEAD = /^\s*(?:Another Claude session sent a message:\s*)?<(agent-message|cross-session-message)((?:\s+[\w-]+="[^"]*")*)\s*>([\s\S]*?)<\/\1>/;
+  const attrOf = (attrs, n) => (attrs.match(new RegExp(`\\s${n}="([^"]*)"`)) || [])[1] || '';
   const HAND_BACK = /^\s*\[Subagent hand-back\][^\n]*?The report follows:[ \t]*\n?/;
   function agentMessage(m, ts) {
-    let body = m[2];
+    let body = m[3];
     const sub = HAND_BACK.test(body);
     body = body.replace(HAND_BACK, '').replace(/^ {2}/gm, '').trim();
-    return { k: 'agentmsg', ts, from: m[1] || '', sub, detail: clip(body, MAX_RESULT * 4) };
+    const name = attrOf(m[2], 'from-name');
+    return { k: 'agentmsg', ts, from: attrOf(m[2], 'from'), ...(name ? { name } : {}), sub, detail: clip(body, MAX_RESULT * 4) };
   }
   function takeTasks(text, ts) {
     const tasks = [];
@@ -360,7 +363,8 @@
       const m = CHANNEL.exec(text);
       if (m) {
         const attr = (n) => (m[1].match(new RegExp(`\\s${n}="([^"]*)"`)) || [])[1] || '';
-        from = attr('source'); title = attr('chat_title'); detail = m[2];
+        from = attr('source'); title = attr('chat_title');
+        detail = m[2].replace(/^\s*These [\w ]+ messages were written by other people[^\n]*\n?/, ''); // the warning for Claude, not for you
       }
     } else if (via === 'coordinator') detail = text.replace(COORD_HEAD, '');
     detail = detail.trim();
