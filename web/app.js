@@ -109,6 +109,11 @@ const STRIP_MAX = 6; // chips a subagent / background strip shows before it fold
 const ICON = {
   lock: '<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>',
   check: '<svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg>',
+  inTask: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/></svg>',
+  inAgent: '<svg viewBox="0 0 24 24"><rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 8V4M9.5 13v1.5M14.5 13v1.5"/></svg>',
+  inPeer: '<svg viewBox="0 0 24 24"><path d="M4 8h13l-3-3M20 16H7l3 3"/></svg>',
+  inChan: '<svg viewBox="0 0 24 24"><path d="M21 4 3 11l6 2.5L11.5 20l2.5-4.5L21 4zM9 13.5 21 4"/></svg>',
+  inCoord: '<svg viewBox="0 0 24 24"><path d="M5 15V9l11-5v16L5 15zM16 9.5a3 3 0 0 1 0 5M7 15l1.5 5"/></svg>',
   x: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>',
   chev: '<svg class="chev" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>',
   chevDown: '<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>',
@@ -2421,6 +2426,7 @@ class Pane {
     this.tools = {};
     this.group = null;
     this.pendingUser = null;
+    this.extSeen = new Map(); // messages from outside already shown, so their delivered copy is not shown twice
     this.unseen = 0;
     this.todos = null;
     this.plan = null;
@@ -2732,6 +2738,14 @@ class Pane {
       const e = this.bgOf(ev.stop);
       if (e && !e.status) { e.status = 'stopped'; e.endTs = ev.ts; }
     }
+  }
+  // the same message from outside is written when it is queued and again when Claude gets it: show it once
+  extDup(ev) {
+    const key = ev.k + '|' + (ev.from || ev.via || '') + '|' + ev.detail.slice(0, 300);
+    const n = this.extSeen.get(key) || 0;
+    if (!ev.late) { this.extSeen.set(key, n + 1); return false; }
+    if (n > 0) { this.extSeen.set(key, n - 1); return true; }
+    return false;
   }
   bgOf(task) { for (const e of this.bg.values()) if (e.task === task) return e; return null; }
   renderBg(force) {
@@ -3422,6 +3436,7 @@ class Pane {
         added++;
         return;
       }
+      if ((ev.k === 'agentmsg' || ev.k === 'inbound') && this.extDup(ev)) return;
       this.group = null; // anything else ends the current run of tool calls
       if (ev.k === 'user') {
         // an edited or resent prompt shows up twice; keep only the latest version
@@ -3445,18 +3460,8 @@ class Pane {
         el = document.createElement('details');
         el.className = 'thinking';
         el.innerHTML = `<summary>${t('msg.thinking')}</summary><div class="th-body">${md(ev.text)}</div>`;
-      } else if (ev.k === 'task') {
-        // a finished background command / agent / monitor event: one line like the terminal, details folded
-        const head = `<span class="task-dot"></span><span class="task-sum" dir="auto">${esc(ev.summary || ev.status || ev.taskId)}</span><span class="task-time">${hhmm(ev.ts)}</span>`;
-        el = document.createElement(ev.detail ? 'details' : 'div');
-        el.className = 'task ' + ({ completed: 'ok', failed: 'bad', killed: 'bad', stopped: 'stop' }[ev.status] || '');
-        el.innerHTML = ev.detail ? `<summary>${head}</summary><div class="task-body" dir="auto">${md(ev.detail)}</div>` : head;
-      } else if (ev.k === 'agentmsg') {
-        // a subagent's final report / a peer session's message: one muted line, the text folded under it
-        const label = t(ev.sub ? 'msg.subagent_report' : 'msg.agent_message');
-        el = document.createElement('details');
-        el.className = 'task agentmsg';
-        el.innerHTML = `<summary><span class="task-dot"></span><span class="task-sum" dir="auto">${esc(label)}${ev.from ? ` <code>${esc(ev.from.slice(0, 8))}</code>` : ''}</span><span class="task-time">${hhmm(ev.ts)}</span></summary><div class="task-body" dir="auto">${md(ev.detail)}</div>`;
+      } else if (ev.k === 'task' || ev.k === 'agentmsg' || ev.k === 'inbound') {
+        el = inboundCard(ev);
       } else if (ev.k === 'note') {
         // pasted text and other tagged blocks: one line, the full text folded under it when it is long
         const flat = ev.text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
@@ -3531,6 +3536,36 @@ class Pane {
   }
 }
 
+// ---------- messages that come from outside the session ----------
+// A finished background task or agent, a report from a subagent, a message from another session, the coordinator, Telegram or Teams:
+// none of it was typed by you, and Claude's next output answers it. Each gets a tinted card with a label, so it stands out in the flow.
+const CHANNEL_NAMES = { ironteams: 'Teams', telegram: 'Telegram' };
+function inboundCard(ev) {
+  let tone, ico, tag, sum = '', open = false;
+  if (ev.k === 'task') {
+    tone = { completed: 'ok', failed: 'bad', killed: 'bad' }[ev.status] || 'stop';
+    ico = ICON.inTask; tag = t('msg.in_task'); sum = ev.summary || ev.status || ev.taskId;
+  } else if (ev.k === 'agentmsg') {
+    tone = ev.sub ? 'agent' : 'peer';
+    ico = ev.sub ? ICON.inAgent : ICON.inPeer; tag = t(ev.sub ? 'msg.subagent_report' : 'msg.agent_message');
+    sum = ev.from ? ev.from.slice(0, 8) : '';
+    open = !ev.sub && ev.detail.length <= 400;
+  } else if (ev.via === 'coordinator') {
+    tone = 'coord'; ico = ICON.inCoord; tag = t('msg.in_coord'); open = ev.detail.length <= 400;
+  } else {
+    tone = 'chan'; ico = ICON.inChan; tag = t('msg.in_channel', { src: CHANNEL_NAMES[ev.from] || ev.from || t('msg.in_outside') });
+    sum = ev.title; open = ev.detail.length <= 400;
+  }
+  const detail = ev.detail;
+  const el = document.createElement(detail ? 'details' : 'div');
+  el.className = `inb tone-${tone}`;
+  el.title = t('msg.in_tip');
+  if (open) el.open = true;
+  const head = `<span class="inb-ico">${ico}</span><span class="inb-tag">${esc(tag)}</span>` +
+    (sum ? `<span class="inb-sum" dir="auto">${esc(sum)}</span>` : '') + `<span class="task-time">${hhmm(ev.ts)}</span>`;
+  el.innerHTML = detail ? `<summary>${head}</summary><div class="inb-body" dir="auto">${md(detail)}</div>` : `<div class="inb-head">${head}</div>`;
+  return el;
+}
 // ---------- AskUserQuestion ----------
 // ---------- session stats (model, tokens, duration, activity) for the info panel ----------
 function newStats() {

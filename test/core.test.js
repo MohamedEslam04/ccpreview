@@ -1339,3 +1339,39 @@ test('convert: a shell command you ran with ! and its output', () => {
   assert.deepStrictEqual(one('<bash-input>ls -la</bash-input>'), [{ k: 'shell', ts: 't', cmd: 'ls -la' }]);
   assert.deepStrictEqual(one('<bash-stdout>a\nb</bash-stdout><bash-stderr></bash-stderr>'), [{ k: 'shellout', ts: 't', out: 'a\nb', err: '' }]);
 });
+
+// ---------- messages that come from outside the session: channel, coordinator, peer session ----------
+
+const CHAN = '<channel source="ironteams" chat_id="19:x@thread.v2" chat_title="Safha" count="1" kind="chat">\nNew in Safha (chat):\nSadiq · 09:59: yes please resend it\n</channel>';
+const metaLine = (origin, content) => userMsg(content, { isMeta: true, origin });
+
+test('a channel message delivered while idle (isMeta line) is an inbound event, not dropped', () => {
+  const [ev, ...more] = core.convert(metaLine({ kind: 'channel', server: 'ironteams' }, CHAN), false);
+  assert.strictEqual(more.length, 0);
+  assert.deepStrictEqual([ev.k, ev.via, ev.from, ev.title, ev.late], ['inbound', 'channel', 'ironteams', 'Safha', true]);
+  assert.match(ev.detail, /yes please resend it/);
+  assert.ok(!ev.detail.includes('<channel'));
+});
+
+test('a channel message queued while Claude works is inbound too, not "you (queued)"', () => {
+  const ev = core.convert(line({ type: 'attachment', timestamp: 't9', attachment: { type: 'queued_command', origin: { kind: 'channel', server: 'telegram' }, prompt: '<channel source="telegram" user="42">\nhello from phone\n</channel>' } }), false);
+  assert.deepStrictEqual(ev.map((e) => [e.k, e.via, e.from, e.detail, e.late]), [['inbound', 'channel', 'telegram', 'hello from phone', undefined]]);
+});
+
+test('a coordinator message: header dropped, same event from the queue and from the delivered line', () => {
+  const body = 'From the lead. The feature-pages agent finished.';
+  const late = core.convert(metaLine({ kind: 'coordinator' }, 'The coordinator sent a message while you were working:\n' + body), false);
+  assert.deepStrictEqual(late.map((e) => [e.k, e.via, e.detail, e.late]), [['inbound', 'coordinator', body, true]]);
+  const q = core.convert(line({ type: 'attachment', timestamp: 't9', attachment: { type: 'queued_command', origin: { kind: 'coordinator' }, prompt: body } }), false);
+  assert.deepStrictEqual(q.map((e) => [e.k, e.via, e.detail, e.late]), [['inbound', 'coordinator', body, undefined]]);
+});
+
+test('a peer message / subagent report delivered while idle shows as agentmsg (late), not dropped', () => {
+  const ev = core.convert(metaLine({ kind: 'peer', from: 'p1' }, 'Another Claude session sent a message:\n<agent-message from="p1">\nhello peer\n</agent-message>'), false);
+  assert.deepStrictEqual(ev.map((e) => [e.k, e.from, e.detail, e.late]), [['agentmsg', 'p1', 'hello peer', true]]);
+});
+
+test('other meta lines (auto-continuation, plain isMeta) stay hidden', () => {
+  assert.deepStrictEqual(core.convert(metaLine({ kind: 'auto-continuation' }, 'Permission granted for this exact command only'), false), []);
+  assert.deepStrictEqual(core.convert(userMsg('x', { isMeta: true }), false), []);
+});

@@ -199,6 +199,9 @@
         if (a.type === 'queued_command' && (typeof a.prompt === 'string' || Array.isArray(a.prompt))) {
           const images = imagesOf(a.prompt, storeImage);
           const { tasks, rest: text } = takeTasks(dropImageMarks(cleanPrompt(textOf(a.prompt))), ts);
+          // a message that came from outside (Telegram / Teams, the coordinator) is not something you typed
+          const from = a.origin && a.origin.kind;
+          if (text && (from === 'channel' || from === 'coordinator')) return tasks.concat(inbound(from, text, ts));
           return tasks.concat(text || images.length ? [{ k: 'user', text, ts, queued: true, images: images.length ? images : undefined }] : []);
         }
         if (a.type === 'goal_status' && a.condition) return [{ k: 'sys', kind: 'goal', ts, text: String(a.condition), met: !!a.met }];
@@ -226,7 +229,11 @@
       case 'permission-mode':
         return o.permissionMode ? [{ k: 'pmode', v: o.permissionMode }] : [];
       case 'user': {
-        if (o.isMeta) return [];
+        if (o.isMeta) {
+          // delivered to Claude but not typed by you: a message from a channel, the coordinator or another session
+          const from = o.origin && o.origin.kind;
+          return from === 'channel' || from === 'coordinator' || from === 'peer' ? external(from, cleanPrompt(textOf(o.message && o.message.content)), ts) : [];
+        }
         const c = o.message && o.message.content;
         // the summary written when the conversation was compacted: folded under the divider, not a message from you
         if (o.isCompactSummary) return [{ k: 'compact', ts, text: clip(stripReminders(textOf(c)), MAX_DIFF * 2) }];
@@ -341,6 +348,27 @@
       text = text.slice((t || a)[0].length);
     }
     return { tasks, rest: text.trim() };
+  }
+
+  // A message from outside the session. Its line is written when Claude gets it; while Claude works it was also
+  // queued (and shown then), so the delivered copy is marked `late` and the UI drops it when the queued one was seen.
+  const CHANNEL = /^\s*<channel((?:\s+[\w-]+="[^"]*")*)\s*>([\s\S]*?)<\/channel>/;
+  const COORD_HEAD = /^\s*The coordinator sent a message while you were working:\s*/;
+  function inbound(via, text, ts) {
+    let from = '', title = '', detail = text;
+    if (via === 'channel') {
+      const m = CHANNEL.exec(text);
+      if (m) {
+        const attr = (n) => (m[1].match(new RegExp(`\\s${n}="([^"]*)"`)) || [])[1] || '';
+        from = attr('source'); title = attr('chat_title'); detail = m[2];
+      }
+    } else if (via === 'coordinator') detail = text.replace(COORD_HEAD, '');
+    detail = detail.trim();
+    return detail ? [{ k: 'inbound', ts, via, from, title, detail: clip(detail, MAX_RESULT * 4) }] : [];
+  }
+  function external(via, text, ts) {
+    const { tasks, rest } = takeTasks(text, ts);
+    return tasks.concat(rest ? inbound(via, rest, ts) : []).map((e) => ({ ...e, late: true }));
   }
 
   // ---------- every image of a session, subagents included (the Gallery) ----------
