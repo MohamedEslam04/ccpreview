@@ -26,7 +26,7 @@
   const EDGE_BYTES = 256 * 1024;
   const META_CONCURRENCY = 8; // transcripts read at once while listing
   // Bump when scanLine / emptyMeta change what they extract: meta saved by an older version is dropped.
-  const META_V = 1;
+  const META_V = 2; // 2: the meta keeps Claude's last reply
   const MAX_RESULT = 2500;
   const MAX_INPUT = 4000;
   const MAX_DIFF = 30000;
@@ -59,12 +59,71 @@
     return t.replace(/<local-command-(stdout|stderr|caveat)>[\s\S]*?<\/local-command-\1>/g, '').trim();
   }
 
-  function toolSummary(input) {
+  const firstLine = (v) => String(v == null ? '' : v).split('\n').map((x) => x.trim()).find(Boolean) || '';
+  // "mcp__claude-in-chrome__computer" -> "claude-in-chrome · computer"; built-in tools keep their name
+  function toolLabel(name) {
+    const m = String(name || '').match(/^mcp__(.+?)__(.+)$/);
+    return m ? `${m[1].replace(/^plugin_[^_]+_/, '')} · ${m[2]}` : String(name || '');
+  }
+  // the one line a tool row shows next to its name
+  function toolSummary(input, name) {
     input = input || {};
+    const n = String(name || '');
+    let v;
+    if (n === 'SendMessage') v = [input.to, input.summary || firstLine(input.message)].filter(Boolean).join(': ');
+    else if (n === 'SubagentHandback') v = firstLine(input.message).replace(/^#+\s*/, '');
+    else if (n === 'TaskStop' || n === 'KillShell') v = input.task_id || input.shell_id || '';
+    else if (/__computer$/.test(n) && input.action) v = [input.action, input.text || (Array.isArray(input.coordinate) ? input.coordinate.join(', ') : '')].filter(Boolean).join(' ');
+    else if (/__javascript_tool$/.test(n)) v = firstLine(input.text);
     // Bash: the human description reads better than the raw command (the full command is in the details)
-    const v = input.description || input.command || input.file_path || input.notebook_path || input.pattern ||
+    else v = input.description || input.command || input.file_path || input.notebook_path || input.pattern ||
       input.url || input.query || input.skill || input.prompt || '';
+    // anything else (most MCP tools): the first text field it was given, like an issue id or a chat id
+    if (!v) v = Object.values(input).find((x) => typeof x === 'string' && x.trim()) || '';
     return String(v).split('\n')[0].slice(0, 300);
+  }
+  // A tool's input as plain "key: value" lines (a multi-line value indented under its key), instead of JSON
+  function kvText(input, skip) {
+    return Object.entries(input).filter(([k, v]) => k !== skip && v !== undefined && v !== null && v !== '').map(([k, v]) => {
+      if (typeof v === 'string') return v.includes('\n') ? `${k}:\n${v.replace(/^/gm, '  ')}` : `${k}: ${v}`;
+      return `${k}: ${JSON.stringify(v)}`;
+    }).join('\n');
+  }
+  // the field of these tools that is written prose, shown as markdown
+  const MD_FIELD = { SendMessage: 'message', SubagentHandback: 'message', Agent: 'prompt', Task: 'prompt' };
+
+  // A command's output as a terminal would leave it: no colour codes, a progress line only at its last state,
+  // and the error text without the <tool_use_error> wrapper.
+  function cleanOutput(s) {
+    s = String(s).replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, '').replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '');
+    if (s.includes('\r')) s = s.split('\n').map((l) => (l.includes('\r') ? l.split('\r').filter(Boolean).pop() || '' : l)).join('\n');
+    const m = s.match(/^\s*<tool_use_error>([\s\S]*?)<\/tool_use_error>\s*$/);
+    return m ? m[1].trim() : s;
+  }
+  // A long output keeps its start and its end (where a failure or the exit code usually is), cut at line breaks
+  function clipMid(s, n) {
+    if (s.length <= n) return s;
+    let h = s.slice(0, Math.floor(n * 0.6)), t = s.slice(s.length - Math.floor(n * 0.4));
+    const hn = h.lastIndexOf('\n'), tn = t.indexOf('\n');
+    if (hn > h.length / 2) h = h.slice(0, hn);
+    if (tn >= 0 && tn < t.length / 2) t = t.slice(tn + 1);
+    const hidden = s.slice(h.length, s.length - t.length), lines = (hidden.match(/\n/g) || []).length;
+    return `${h}\n… ${lines > 1 ? `${lines} lines hidden` : `${hidden.length} chars hidden`} …\n${t}`;
+  }
+  // JSON output for the tree view, trimmed so a huge answer stays light: long strings, lists and depth are cut
+  function pruneJson(v, depth = 0) {
+    if (typeof v === 'string') return v.length > 1000 ? v.slice(0, 1000) + '…' : v;
+    if (!v || typeof v !== 'object') return v;
+    if (depth > 8) return '…';
+    if (Array.isArray(v)) {
+      const out = v.slice(0, 100).map((x) => pruneJson(x, depth + 1));
+      if (v.length > 100) out.push(`… +${v.length - 100} more`);
+      return out;
+    }
+    const keys = Object.keys(v), out = {};
+    keys.slice(0, 100).forEach((k) => { out[k] = pruneJson(v[k], depth + 1); });
+    if (keys.length > 100) out['…'] = `+${keys.length - 100} more`;
+    return out;
   }
 
   function imagesOf(content, storeImage) {
@@ -84,7 +143,7 @@
   // carry the todo list / plan so the UI can pin it; AskUserQuestion carries the questions and options.
   function toolEvent(b, ts) {
     const input = b.input || {};
-    const ev = { k: 'tool', id: b.id, name: b.name, sum: toolSummary(input), ts };
+    const ev = { k: 'tool', id: b.id, name: b.name, sum: toolSummary(input, b.name), ts };
     const str = (v) => (typeof v === 'string' ? clip(v, MAX_DIFF) : '');
     if (b.name === 'Edit' && typeof input.old_string === 'string') {
       ev.diff = { file: input.file_path || '', edits: [{ old: str(input.old_string), new: str(input.new_string) }], all: !!input.replace_all };
@@ -113,7 +172,14 @@
     } else if ((b.name === 'TaskStop' || b.name === 'KillShell') && typeof (input.task_id || input.shell_id) === 'string') {
       ev.stop = input.task_id || input.shell_id;
     }
-    if (!ev.diff && !ev.ask) ev.input = clip(JSON.stringify(input, null, 2), MAX_INPUT);
+    // a message sent to another session or agent: the UI draws it as a card, not as a tool row
+    if (b.name === 'SendMessage' && typeof input.message === 'string') { ev.to = String(input.to || ''); ev.brief = String(input.summary || ''); }
+    if (!ev.diff && !ev.ask) {
+      const mf = MD_FIELD[b.name];
+      if ((b.name === 'Bash' || b.name === 'Monitor') && typeof input.command === 'string') { ev.cmd = true; ev.input = clip(input.command, MAX_INPUT * 2); }
+      else if (mf && typeof input[mf] === 'string') { ev.md = clip(input[mf], MAX_DIFF); ev.input = clip(kvText(input, mf), MAX_INPUT); }
+      else ev.input = clip(kvText(input), MAX_INPUT);
+    }
     return ev;
   }
 
@@ -135,11 +201,29 @@
         if (a.type === 'queued_command' && (typeof a.prompt === 'string' || Array.isArray(a.prompt))) {
           const images = imagesOf(a.prompt, storeImage);
           const { tasks, rest: text } = takeTasks(dropImageMarks(cleanPrompt(textOf(a.prompt))), ts);
+          // a message that came from outside (Telegram / Teams, the coordinator) is not something you typed
+          const from = a.origin && a.origin.kind;
+          if (text && (from === 'channel' || from === 'coordinator')) return tasks.concat(inbound(from, text, ts));
           return tasks.concat(text || images.length ? [{ k: 'user', text, ts, queued: true, images: images.length ? images : undefined }] : []);
+        }
+        if (a.type === 'goal_status' && a.condition) return [{ k: 'sys', kind: 'goal', ts, text: String(a.condition), met: !!a.met }];
+        if (a.type === 'hook_non_blocking_error') {
+          return [{ k: 'sys', kind: 'hook', ts, text: `${a.hookName || a.hookEvent || 'hook'}: ${firstLine(a.stderr || a.stdout)}`, code: a.exitCode }];
         }
         return [];
       }
+      case 'pr-link':
+        return /^https:\/\//.test(o.prUrl || '') ? [{ k: 'pr', ts, n: o.prNumber, url: o.prUrl, repo: o.prRepository || '' }] : [];
       case 'system': {
+        // how long a turn took; a wakeup of a scheduled task; a notice; a Stop hook that failed
+        if (o.subtype === 'turn_duration') return Number.isFinite(o.durationMs) ? [{ k: 'turn', ts, ms: o.durationMs }] : [];
+        if (o.subtype === 'scheduled_task_fire' && o.content) return [{ k: 'sys', kind: 'sched', ts, text: String(o.content) }];
+        if (o.subtype === 'informational' && o.content) return [{ k: 'sys', kind: 'info', ts, text: String(o.content) }];
+        if (o.subtype === 'stop_hook_summary') {
+          const e = Array.isArray(o.hookErrors) ? o.hookErrors[0] : null;
+          if (!e) return [];
+          return [{ k: 'sys', kind: 'hook', ts, text: `Stop: ${firstLine(typeof e === 'string' ? e : e.error || e.message || e.stderr || JSON.stringify(e))}` }];
+        }
         if (o.subtype !== 'compact_boundary') return [];
         const m = o.compactMetadata || {};
         return [{ k: 'divider', ts, pre: m.preTokens || 0, post: m.postTokens || 0, trigger: m.trigger || '' }];
@@ -147,8 +231,14 @@
       case 'permission-mode':
         return o.permissionMode ? [{ k: 'pmode', v: o.permissionMode }] : [];
       case 'user': {
-        if (o.isMeta) return [];
+        if (o.isMeta) {
+          // delivered to Claude but not typed by you: a message from a channel, the coordinator or another session
+          const from = o.origin && o.origin.kind;
+          return from === 'channel' || from === 'coordinator' || from === 'peer' ? external(from, cleanPrompt(textOf(o.message && o.message.content)), ts) : [];
+        }
         const c = o.message && o.message.content;
+        // the summary written when the conversation was compacted: folded under the divider, not a message from you
+        if (o.isCompactSummary) return [{ k: 'compact', ts, text: clip(stripReminders(textOf(c)), MAX_DIFF * 2) }];
         const out = [];
         if (Array.isArray(c)) {
           for (const b of c) {
@@ -156,18 +246,42 @@
               const tr = o.toolUseResult;
               const agent = tr && typeof tr === 'object' && typeof tr.agentId === 'string' ? tr.agentId : undefined;
               const images = imagesOf(b.content, storeImage);
-              const text = clip(stripReminders(dropImageMarks(textOf(b.content))), MAX_RESULT);
+              let full = cleanOutput(stripReminders(dropImageMarks(textOf(b.content))));
+              // WebSearch puts its links on one JSON line: a list of links instead
+              let links;
+              const lm = full.match(/^Links: (\[.*\])$/m);
+              if (lm) {
+                try {
+                  links = JSON.parse(lm[1]).filter((x) => x && /^https?:\/\//.test(x.url || '')).slice(0, 30).map((x) => ({ title: String(x.title || x.url), url: x.url }));
+                  full = full.replace(lm[0], '').replace(/\n{3,}/g, '\n\n').trim();
+                } catch (e) { links = undefined; }
+              }
+              // an answer that is a JSON object or list: kept parsed for a tree view
+              let json;
+              const tt = full.trim();
+              if ((tt[0] === '{' || tt[0] === '[') && tt.length < 500000) {
+                try { const v = JSON.parse(tt); if (v && typeof v === 'object') json = pruneJson(v); } catch (e) { /* not JSON */ }
+              }
+              const text = clipMid(full, MAX_RESULT);
               // AskUserQuestion: the chosen answers, when Claude Code records them
               const answers = tr && typeof tr === 'object' && tr.answers && typeof tr.answers === 'object' ? tr.answers : undefined;
               // starting a background command / monitor answers with the id its output file is named after
               const task = tr && typeof tr === 'object' ? tr.backgroundTaskId || tr.taskId : undefined;
               const outFile = typeof task === 'string' ? (text.match(/Output is being written to: (\S+?\.output)/) || [])[1] : undefined;
               out.push({ k: 'result', id: b.tool_use_id, err: !!b.is_error, agent, text, answers, images: images.length ? images : undefined,
-                task: typeof task === 'string' ? task : undefined, out: outFile });
+                task: typeof task === 'string' ? task : undefined, out: outFile, json, links });
             }
           }
         }
         if (!out.length) {
+          const raw = textOf(c);
+          // a command you ran yourself with ! in Claude Code, and what it printed
+          const sh = raw.match(/^\s*<bash-input>([\s\S]*?)<\/bash-input>\s*$/);
+          if (sh) return [{ k: 'shell', ts, cmd: sh[1].trim() }];
+          const so = raw.match(/^\s*<bash-stdout>([\s\S]*?)<\/bash-stdout>/);
+          if (so) return [{ k: 'shellout', ts, out: clipMid(cleanOutput(so[1]).trim(), MAX_RESULT), err: clipMid(cleanOutput((raw.match(/<bash-stderr>([\s\S]*?)<\/bash-stderr>/) || [])[1] || '').trim(), MAX_RESULT) }];
+          // you stopped Claude (Esc)
+          if (/^\s*\[Request interrupted by user[^\]]*\]\s*$/.test(raw)) return [{ k: 'sys', kind: 'interrupt', ts, text: '' }];
           const images = imagesOf(c, storeImage);
           const { tasks, rest: text } = takeTasks(dropImageMarks(cleanPrompt(textOf(c))), ts);
           out.push(...tasks);
@@ -213,13 +327,16 @@
   // A subagent's final report (or a message from another Claude session) arrives as an <agent-message> block,
   // not as something the user typed. The harness indents every line of the report and puts a warning frame in
   // front of it; the terminal shows it as a short line, so do we: the frame is dropped, the report de-indented.
-  const AGENT_HEAD = /^\s*(?:Another Claude session sent a message:\s*)?<agent-message(?:\s+from="([^"]*)")?>([\s\S]*?)<\/agent-message>/;
+  // (another session's message comes as <cross-session-message from-name="...">, a subagent's as <agent-message from="...">)
+  const AGENT_HEAD = /^\s*(?:Another Claude session sent a message:\s*)?<(agent-message|cross-session-message)((?:\s+[\w-]+="[^"]*")*)\s*>([\s\S]*?)<\/\1>/;
+  const attrOf = (attrs, n) => (attrs.match(new RegExp(`\\s${n}="([^"]*)"`)) || [])[1] || '';
   const HAND_BACK = /^\s*\[Subagent hand-back\][^\n]*?The report follows:[ \t]*\n?/;
   function agentMessage(m, ts) {
-    let body = m[2];
+    let body = m[3];
     const sub = HAND_BACK.test(body);
     body = body.replace(HAND_BACK, '').replace(/^ {2}/gm, '').trim();
-    return { k: 'agentmsg', ts, from: m[1] || '', sub, detail: clip(body, MAX_RESULT * 4) };
+    const name = attrOf(m[2], 'from-name');
+    return { k: 'agentmsg', ts, from: attrOf(m[2], 'from'), ...(name ? { name } : {}), sub, detail: clip(body, MAX_RESULT * 4) };
   }
   function takeTasks(text, ts) {
     const tasks = [];
@@ -236,6 +353,29 @@
       text = text.slice((t || a)[0].length);
     }
     return { tasks, rest: text.trim() };
+  }
+
+  // A message from outside the session. Its line is written when Claude gets it; while Claude works it was also
+  // queued (and shown then), so the delivered copy is marked `late` and the UI drops it when the queued one was seen.
+  const CHANNEL = /^\s*<channel((?:\s+[\w-]+="[^"]*")*)\s*>([\s\S]*?)<\/channel>/;
+  const COORD_HEAD = /^\s*The coordinator sent a message while you were working:\s*/;
+  function inbound(via, text, ts) {
+    let from = '', title = '', detail = text;
+    if (via === 'channel') {
+      const m = CHANNEL.exec(text);
+      if (m) {
+        const attr = (n) => (m[1].match(new RegExp(`\\s${n}="([^"]*)"`)) || [])[1] || '';
+        from = attr('source'); title = attr('chat_title');
+        detail = m[2].replace(/^\s*These [\w ]+ messages were written by other people[^\n]*\n?/, ''); // the warning for Claude, not for you
+      }
+    } else if (via === 'coordinator') detail = text.replace(COORD_HEAD, '');
+    detail = detail.trim();
+    return detail ? [{ k: 'inbound', ts, via, from, title, detail: clip(detail, MAX_RESULT * 4) }] : [];
+  }
+  function external(via, text, ts) {
+    const { tasks, rest } = takeTasks(text, ts);
+    // after a peer's message the harness adds a warning for Claude: not a message of its own
+    return tasks.concat(rest && !(via === 'peer' && tasks.length) ? inbound(via, rest, ts) : []).map((e) => ({ ...e, late: true }));
   }
 
   // ---------- every image of a session, subagents included (the Gallery) ----------
@@ -411,7 +551,7 @@
   }
 
   // ---------- session metadata (title, first prompt, cwd, turn state), updated incrementally ----------
-  const emptyMeta = () => ({ offset: 0, title: '', custom: false, prompt: '', cwd: '', state: '' });
+  const emptyMeta = () => ({ offset: 0, title: '', custom: false, prompt: '', cwd: '', state: '', reply: '' });
 
   function scanLine(m, l) {
     // turn state for notifications: working -> idle (turn ended) or asking (waiting on you)
@@ -420,6 +560,15 @@
       else if (l.includes('"type":"user","message"') && !l.includes('"isSidechain":true')) m.state = 'working';
       else if (l.includes('"type":"tool_use"') && !l.includes('"isSidechain":true') &&
                (l.includes('"name":"AskUserQuestion"') || l.includes('"name":"ExitPlanMode"'))) m.state = 'asking';
+    }
+    // Claude's last words in the main thread, on one short line (the sidebar's hover card)
+    if (l.length < 300000 && l.includes('"type":"assistant"') && l.includes('"type":"text"') && !l.includes('"isSidechain":true')) {
+      try {
+        const o = JSON.parse(l);
+        const txt = o.type === 'assistant' && o.message ? plainText(textOf(o.message.content), 200) : '';
+        if (txt) m.reply = txt;
+      } catch (e) { /* partial or odd line */ }
+      return;
     }
     if (l.length < 4000 && (l.includes('"type":"ai-title"') || l.includes('"type":"custom-title"'))) {
       try {
@@ -505,7 +654,7 @@
       const m = Array.isArray(e) && typeof e[0] === 'string' ? e[1] : null;
       if (!m || !Number.isSafeInteger(m.offset) || m.offset < 0 || typeof m.custom !== 'boolean' ||
           ['title', 'prompt', 'cwd', 'state'].some((k) => typeof m[k] !== 'string')) continue;
-      cache.set(e[0], { offset: m.offset, title: m.title, custom: m.custom, prompt: m.prompt, cwd: m.cwd, state: m.state });
+      cache.set(e[0], { offset: m.offset, title: m.title, custom: m.custom, prompt: m.prompt, cwd: m.cwd, state: m.state, reply: typeof m.reply === 'string' ? m.reply : '' });
       n++;
     }
     return n;
@@ -538,7 +687,7 @@
           bgRunning: a.bgRunning || 0, // background commands it left running after it finished (see openBg)
         })).sort((a, b) => a.born - b.born);
         const active = Math.max(f.mtime, ...agents.map((a) => a.mtime));
-        return { id: f.id, mtime: f.mtime, size: f.size, active, title: m.title || m.prompt, cwd: m.cwd, agents, state: m.state || 'idle' };
+        return { id: f.id, mtime: f.mtime, size: f.size, active, title: m.title || m.prompt, cwd: m.cwd, agents, state: m.state || 'idle', reply: m.reply || '' };
       });
       const sessions = rows.filter(Boolean);
       if (!sessions.length) continue;
@@ -599,9 +748,254 @@
     return lines.map((l) => (AR_LETTER.test(l) || !/[A-Za-z]/.test(l) ? 'rtl' : 'ltr'));
   };
 
+  // Markdown -> one plain line of at most max chars (cut on a word boundary), for the summary card.
+  function plainText(md, max = 200) {
+    let s = String(md == null ? '' : md)
+      .replace(/^\s*```.*$/gm, ' ')
+      .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/`([^`]*)`/g, '$1')
+      .replace(/\*{1,3}(?=\S)([^*\n]*?\S)\*{1,3}/g, '$1')
+      .replace(/(^|[\s(])_{1,2}([^_\n]+?)_{1,2}(?=[\s).,;:!?]|$)/g, '$1$2')
+      .replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+[.)])\s+/gm, '')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/[|]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (s.length > max) {
+      const cut = s.slice(0, max);
+      const sp = cut.lastIndexOf(' ');
+      s = (sp > max / 2 ? cut.slice(0, sp) : cut).trimEnd() + '\u2026';
+    }
+    return s;
+  }
+
+  // Simple view: the tool calls of one turn as counts a non-developer can read ("read 3 files, ran a
+  // command"). Files are counted once per path; anything else counts calls. Order is fixed so the
+  // sentence reads the same way every turn. Item: { k, n }.
+  const DIGEST_ORDER = ['read', 'search', 'edit', 'create', 'run', 'web', 'browser', 'agent', 'plan', 'ask', 'other'];
+  function toolKind(name) {
+    name = String(name || '');
+    if (/^(Read|NotebookRead|LS)$/.test(name)) return 'read';
+    if (/^(Grep|Glob|ToolSearch)$/.test(name)) return 'search';
+    if (/^(Edit|MultiEdit|NotebookEdit)$/.test(name)) return 'edit';
+    if (name === 'Write') return 'create';
+    if (/^(Bash|BashOutput|PowerShell|Monitor|KillShell|TaskStop)$/.test(name)) return 'run';
+    if (/^(WebSearch|WebFetch)$/.test(name)) return 'web';
+    if (/^mcp__.*(chrome|browser|playwright|puppeteer)/i.test(name)) return 'browser';
+    if (/^(Task|Agent)$/.test(name)) return 'agent';
+    if (/^(TodoWrite|ExitPlanMode|EnterPlanMode|TaskCreate|TaskUpdate)$/.test(name)) return 'plan';
+    if (name === 'AskUserQuestion') return 'ask';
+    return 'other';
+  }
+  function toolDigest(tools) {
+    const seen = new Map(); // kind -> Set of keys
+    for (const ev of tools || []) {
+      if (!ev || ev.k !== 'tool') continue;
+      const kind = toolKind(ev.name);
+      const file = ev.diff ? ev.diff.file : kind === 'read' ? ev.sum : '';
+      if (!seen.has(kind)) seen.set(kind, new Set());
+      seen.get(kind).add(file && (kind === 'read' || kind === 'edit' || kind === 'create') ? 'f:' + file : 'id:' + (ev.id || seen.get(kind).size));
+    }
+    return DIGEST_ORDER.filter((k) => seen.has(k)).map((k) => ({ k, n: seen.get(k).size }));
+  }
+
+  // First-visit tips: where a popover (pop = {w,h}) goes next to the target's rect inside the window (view = {w,h}).
+  // beside = left or right of the target (toward the main area first), otherwise below it (above when that has no room).
+  // `arrow` is how far along the popover's edge the target's middle is, so the arrow points at it.
+  function tipPlacement({ rect, pop, view, rtl, beside, gap = 12, margin = 8 }) {
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(v, hi));
+    const cx = (rect.left + rect.right) / 2, cy = (rect.top + rect.bottom) / 2;
+    if (beside) {
+      const roomRight = view.w - margin - (rect.right + gap) >= pop.w;
+      const roomLeft = rect.left - gap - margin >= pop.w;
+      const right = rtl ? !roomLeft && roomRight : roomRight || !roomLeft;
+      const top = clamp(cy - pop.h / 2, margin, Math.max(margin, view.h - pop.h - margin));
+      return { side: right ? 'right' : 'left', left: right ? rect.right + gap : rect.left - gap - pop.w, top, arrow: clamp(cy - top, 14, pop.h - 14) };
+    }
+    const below = rect.bottom + gap + pop.h <= view.h - margin || rect.top - gap - pop.h < margin;
+    const left = clamp(cx - pop.w / 2, margin, Math.max(margin, view.w - pop.w - margin));
+    return { side: below ? 'below' : 'above', left, top: below ? rect.bottom + gap : rect.top - gap - pop.h, arrow: clamp(cx - left, 14, pop.w - 14) };
+  }
+
+  // ---------- in-page tabs ----------
+  // The last `max` closed tabs (each an array of pane keys), newest last. Returns a new array; a tab with nothing in it is not kept.
+  function pushClosed(stack, keys, max = 10) {
+    if (!Array.isArray(keys) || !keys.length) return stack;
+    return [...stack, keys].slice(-max);
+  }
+  // Alt+Shift+arrow: +1 next tab, -1 previous, 0 not ours. The arrow that points the way the tabs run goes forward.
+  function tabStep(key, rtl) {
+    if (key !== 'ArrowLeft' && key !== 'ArrowRight') return 0;
+    return (key === 'ArrowRight') !== !!rtl ? 1 : -1;
+  }
+  // A key event that switches tabs: a plain Left / Right, or Alt+Shift with one. Same answer as tabStep; 0 for any other chord.
+  function tabArrowStep(e, rtl) {
+    if (e.ctrlKey || e.metaKey || e.altKey !== e.shiftKey) return 0;
+    return tabStep(e.key, rtl);
+  }
+  // which tabs "Close other tabs" / "Close tabs to the end" close, as indexes
+  function tabsToClose(n, i, mode) {
+    return Array.from({ length: n }, (_, k) => k).filter((k) => (mode === 'others' ? k !== i : k > i));
+  }
+  // What a tab calls itself: its title; a session that is gone and was never titled says so instead of showing its id.
+  function tabLabel({ title, gone }, fb) {
+    return { text: title || (gone ? fb.missing : fb.session), muted: !!gone };
+  }
+  // The new-tab screen: with a query, every session whose title matches (newest first); without, the sessions that are
+  // live or waiting for you (waiting first) and the `n` most recent of the others. Rows are { p, s }.
+  function emptyPicks(list, q, isLive, n = 8) {
+    const at = ({ s }) => s.active || s.mtime || 0;
+    const rows = (list || []).flatMap((p) => (p.sessions || []).map((s) => ({ p, s }))).sort((a, b) => at(b) - at(a));
+    q = String(q || '').trim().toLowerCase();
+    if (q) return { found: rows.filter(({ s }) => String(s.title || '').toLowerCase().includes(q)), live: [], recent: [] };
+    const hot = rows.filter(({ s }) => s.state === 'asking' || isLive(s));
+    hot.sort((a, b) => (b.s.state === 'asking') - (a.s.state === 'asking'));
+    return { found: null, live: hot, recent: rows.filter((r) => !hot.includes(r)).slice(0, n) };
+  }
+
+  // Is a session's subagent list open in the sidebar? What you closed stays closed; what you opened, a subagent shown in a pane, or a live subagent keeps it open.
+  function agentsOpenState({ closed, open, shownInPane, live }) {
+    if (closed) return false;
+    return !!(open || shownInPane || live);
+  }
+
+  // ---------- sidebar: subagent rows ----------
+  // Running subagents first (newest first), then the rest, newest first. Returns a new list.
+  function orderAgents(agents, isRunning) {
+    return [...agents].sort((a, b) => (isRunning(b) - isRunning(a)) || (b.mtime - a.mtime));
+  }
+  // Which of the ordered subagents to draw: every running one, and at most `max` of the others until the list is expanded.
+  // can = there is something to fold or unfold (a "Show all" / "Show fewer" button); hidden = how many are left out now.
+  function visibleAgents(ordered, isRunning, expanded, max = 5) {
+    const idle = ordered.filter((a) => !isRunning(a)).length;
+    const can = idle > max;
+    if (expanded || !can) return { rows: ordered, hidden: 0, can };
+    let n = 0;
+    return { rows: ordered.filter((a) => isRunning(a) || ++n <= max), hidden: idle - max, can };
+  }
+  // "33m", "5h", "3d": the unit and the number, so each language writes it its own way. A clock a little ahead counts as now.
+  function shortAgo(ms, now = Date.now()) {
+    const s = (now - ms) / 1000;
+    if (s < 60) return { u: 'now', n: 0 };
+    if (s < 3600) return { u: 'm', n: Math.floor(s / 60) };
+    if (s < 86400) return { u: 'h', n: Math.floor(s / 3600) };
+    return { u: 'd', n: Math.floor(s / 86400) };
+  }
+
+  // ---------- quick switcher, sidebar keyboard, shortcuts sheet ----------
+  // For matching: lower case, no Arabic vowel marks or tatweel, one alef and one ya, so "اصلاح" finds "إصلاح".
+  function norm(s) {
+    return String(s || '').toLowerCase().replace(/[\u064B-\u065F\u0670\u0640]/g, '').replace(/[\u0622\u0623\u0625]/g, '\u0627').replace(/\u0649/g, '\u064A');
+  }
+  // The quick switcher. No query: the same picks as the new-tab screen. A query: every session AND subagent whose title
+  // (or project name) has all the words, in any order. A title that starts with a word ranks above one that only contains
+  // it, then the newest. Rows are { p, s, a } (a is the subagent, or null).
+  function switcherRank(list, q, isLive, n = 40) {
+    const words = norm(q).split(/\s+/).filter(Boolean);
+    if (!words.length) return emptyPicks(list, '', isLive);
+    const rows = [];
+    (list || []).forEach((p) => (p.sessions || []).forEach((s) => {
+      rows.push({ p, s, a: null, title: s.title, at: s.active || s.mtime || 0, bonus: 0.1 });
+      (s.agents || []).forEach((a) => rows.push({ p, s, a, title: a.description || 'subagent', extra: [a.type, a.model].join(' '), at: a.mtime || 0, bonus: 0 }));
+    }));
+    const out = [];
+    rows.forEach((r) => {
+      const title = norm(r.title), other = norm(`${r.p.name} ${r.extra || ''}`), tw = title.split(/[\s\-_/.:]+/);
+      let score = r.bonus;
+      for (const w of words) {
+        if (title.startsWith(w)) score += 4;
+        else if (tw.some((x) => x.startsWith(w))) score += 3;
+        else if (title.includes(w)) score += 2;
+        else if (other.includes(w)) score += 1;
+        else return;
+      }
+      out.push({ p: r.p, s: r.s, a: r.a, score, at: r.at });
+    });
+    out.sort((x, y) => (y.score - x.score) || (y.at - x.at));
+    return { found: out.slice(0, n).map(({ p, s, a }) => ({ p, s, a })), live: [], recent: [] };
+  }
+  // Up / Down / Home / End between n rows: the new index, or -1 when the key is not a movement key.
+  function moveIndex(n, i, key) {
+    if (!n) return -1;
+    if (key === 'Home') return 0;
+    if (key === 'End') return n - 1;
+    if (key === 'ArrowDown') return Math.min(n - 1, i + 1);
+    if (key === 'ArrowUp') return Math.max(0, i - 1);
+    return -1;
+  }
+  // Alt+Shift+Up / Down: the row before / after the current one (d = -1 / 1), stopping at the ends. No current row (i = -1): Down starts at the top, Up at the bottom.
+  function stepIndex(n, i, d) {
+    if (!n) return -1;
+    if (i < 0) return d > 0 ? 0 : n - 1;
+    return Math.max(0, Math.min(n - 1, i + d));
+  }
+  // Left / Right on a group: the arrow toward the end of the line opens it, the other closes it (mirrored in RTL).
+  function treeKey(key, rtl) {
+    if (key !== 'ArrowLeft' && key !== 'ArrowRight') return '';
+    return (key === 'ArrowRight') !== !!rtl ? 'expand' : 'collapse';
+  }
+  // The shortcuts sheet's search: groups [{ k, title, rows: [{ keys: [[...], ...], label }] }] cut down to the rows whose label or keys contain every word typed.
+  function filterShortcuts(groups, q) {
+    const words = norm(q).split(/\s+/).filter(Boolean);
+    if (!words.length) return groups;
+    return groups.map((g) => ({ ...g, rows: g.rows.filter((r) => {
+      const hay = norm(`${r.label} ${r.keys.map((c) => c.join(' ')).join(' ')}`);
+      return words.every((w) => hay.includes(w));
+    }) })).filter((g) => g.rows.length);
+  }
+
+  // Where an opened session goes: 'focus' (it is already open somewhere: go there), 'here' (the active pane is empty, or Shift: replace it),
+  // 'beside' (Ctrl: a new column), 'newTab' (the default: never in place of another session), 'full' (a new tab is wanted but there is no room).
+  function openDecision({ shownIn, activeEmpty, tabsCount, max, mods = {} }) {
+    if (shownIn) return 'focus';
+    if (activeEmpty) return 'here';
+    if (mods.beside) return 'beside';
+    if (mods.here) return 'here';
+    return tabsCount >= max ? 'full' : 'newTab';
+  }
+  // The tab to close to make room: the one used longest ago (`used` = a time per tab), never the current one; -1 when there is no other.
+  // the tab used most recently other than this one (the backtick key flips between the two), -1 when there is none
+  function lastUsedTab(used, cur) {
+    let best = -1;
+    used.forEach((u, i) => { if (i !== cur && (best < 0 || u > used[best])) best = i; });
+    return best;
+  }
+  // A back / forward list of visited tabs, like a browser's (the mouse's side buttons). A new visit drops the forward part.
+  function histVisit(h, item, max = 50) {
+    if (h.list[h.pos] === item) return h;
+    const list = [...h.list.slice(0, h.pos + 1), item].slice(-max);
+    return { list, pos: list.length - 1 };
+  }
+  // one step back (-1) or forward (+1), skipping tabs that were closed; null when there is nowhere to go
+  function histStep(h, d, alive) {
+    let p = h.pos + d;
+    while (p >= 0 && p < h.list.length && !alive(h.list[p])) p += d;
+    return p < 0 || p >= h.list.length ? null : { list: h.list, pos: p };
+  }
+  // the waiting session after the current one, round the list; the first when you are not on one; null when none waits
+  function nextWaiting(list, cur) {
+    if (!list.length) return null;
+    const i = list.indexOf(cur);
+    return list[(i + 1) % list.length];
+  }
+  // The mouse wheel over the tab bar: [tabs to move, what is left over]. A wheel notch (about 100) is one tab;
+  // a trackpad's small moves add up to the same.
+  function wheelSteps(acc, delta, notch = 60) {
+    acc += delta;
+    if (Math.abs(acc) < notch) return [0, acc];
+    return [Math.sign(acc), 0];
+  }
+  function oldestTab(used, cur) {
+    let best = -1;
+    used.forEach((u, i) => { if (i !== cur && (best < 0 || u < used[best])) best = i; });
+    return best;
+  }
+
   return {
-    PER_PROJECT, EDGE_BYTES, META_CONCURRENCY, META_V, convert, toolEvent, toolSummary, textOf, cleanPrompt, stripReminders,
+    PER_PROJECT, EDGE_BYTES, META_CONCURRENCY, META_V, convert, toolEvent, toolSummary, toolLabel, cleanOutput, clipMid, textOf, cleanPrompt, stripReminders,
     updateMeta, listSessions, cmdPaths, locateTasks, openBg, bgRunning, exitedText, BG_STALE, parsePending, parseUsage, edgeLines, mapLimit, packMeta, unpackMeta, splitLines, safeDir, safeId, basename, pendingInTranscript, textDir, preDirs,
-    imageState, scanImages, mergeImages, crc32, zipStore,
+    imageState, scanImages, mergeImages, crc32, zipStore, plainText, toolKind, toolDigest, tipPlacement, pushClosed, tabStep, tabArrowStep, tabsToClose, tabLabel, emptyPicks, agentsOpenState, orderAgents, visibleAgents, shortAgo,
+    openDecision, oldestTab, lastUsedTab, histVisit, histStep, nextWaiting, wheelSteps, norm, switcherRank, moveIndex, stepIndex, treeKey, filterShortcuts,
   };
 });

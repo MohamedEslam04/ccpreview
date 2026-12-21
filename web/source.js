@@ -9,7 +9,7 @@
  *   source.mode                 'server' | 'folder'
  *   source.ready                true when sessions can be listed
  *   source.list({ all, more })  -> Promise<projects>
- *   source.open(ref, handlers)  -> { close() }   handlers: reset(), events(list), ready()
+ *   source.open(ref, handlers)  -> { close() }   handlers: reset(), events(list), ready(), missing()  (missing: the session no longer exists)
  *   source.git(ref)             -> Promise<git status of the session's folder | { unsupported: true } | null on failure>
  *   source.usage()              -> Promise<plan usage recorded by the statusline tap | null>   (folder mode: needs dataState 'ready')
  *   source.task(ref, task, since) -> Promise<output file of a background command | { unsupported: true, need } | null on failure>
@@ -106,10 +106,14 @@
     }
     muxSub(sid) {
       const s = this.subs.get(sid);
-      if (s) this.muxPost('sub', { cid: this.cid, sid, dir: s.ref.dir, id: s.ref.id, agent: s.ref.agent || '' });
+      if (!s) return;
+      this.muxPost('sub', { cid: this.cid, sid, dir: s.ref.dir, id: s.ref.id, agent: s.ref.agent || '' }).then(async (r) => {
+        // the server answers 404 "no session" when the transcript is gone ("no connection" is a stale cid: a hello retries it)
+        if (r && r.status === 404 && (await r.text()) === 'no session' && this.subs.get(sid) === s && s.h.missing) s.h.missing();
+      });
     }
     muxPost(kind, body) {
-      fetch('/api/mux/' + kind, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => {});
+      return fetch('/api/mux/' + kind, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null);
     }
   }
 
@@ -327,7 +331,10 @@ const forgetMeta = () => idb('meta', 'readwrite', (s) => s.delete('projects')).c
         },
         async readLines(ref, offset) {
           let f;
-          try { f = await (await fileHandle(ref)).getFile(); } catch (e) { self.noteBlocked(e); return { lines: [], offset, reset: false }; }
+          try { f = await (await fileHandle(ref)).getFile(); } catch (e) {
+            self.noteBlocked(e);
+            return { lines: [], offset, reset: false, missing: !!e && e.name === 'NotFoundError' }; // the file (or its folder) is gone
+          }
           let reset = false;
           if (f.size < offset) { offset = 0; reset = true; }
           if (f.size === offset) return { lines: [], offset, reset };
@@ -530,6 +537,12 @@ const forgetMeta = () => idb('meta', 'readwrite', (s) => s.delete('projects')).c
           const start = offset;
           const r = await this.adapter.readLines(ref, offset);
           if (closed) return;
+          if (r.missing && first) { // nothing to show: say so once and stop polling
+            closed = true;
+            clearInterval(iv);
+            if (h.missing) h.missing();
+            return;
+          }
           if (r.reset) { h.reset(); pendingSig = ''; this.dropReplay(rkey); }
           offset = r.offset;
           if (!ref.agent && this.dataRoot) {
